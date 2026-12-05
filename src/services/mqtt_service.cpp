@@ -18,8 +18,8 @@ void logHeap(const char* stage) {
 
 void MqttService::begin() {
     transport_.setTrustAnchors(&trustAnchor);
-    transport_.setTimeout(5000);
-    mqtt_.setOptions(30, true, 3000);
+    transport_.setTimeout(MQTT_TRANSPORT_TIMEOUT_MS);
+    mqtt_.setOptions(30, true, MQTT_COMMAND_TIMEOUT_MS);
     mqtt_.onMessage([this](String& topic, String& payload) {
         handleMessage(topic, payload);
     });
@@ -35,7 +35,12 @@ bool MqttService::configChanged(const MqttConfig& c) const {
 }
 
 void MqttService::disconnect(bool graceful) {
-    pendingReply_ = Reply::None;
+    if (count_) {
+        dropped_ += count_;
+        Serial.printf("MQTT queued commands discarded on disconnect: %u\n", static_cast<unsigned>(count_));
+        head_ = count_ = 0;
+        logQueueStats();
+    }
     if (graceful && mqtt_.connected() && WiFi.status() == WL_CONNECTED) {
         if (mqtt_.publish(active_.topic_prefix + "availability", "offline", true, 1)) {
             mqtt_.disconnect();
@@ -44,6 +49,13 @@ void MqttService::disconnect(bool graceful) {
     // On network or publish failure, close transport without MQTT DISCONNECT
     // so the broker can publish the Last Will.
     transport_.stop();
+    // Graceful publication can itself receive commands. Discard them too.
+    dropped_ += count_;
+    head_ = count_ = 0;
+    lostErrorReplies_ += errorCount_;
+    errorHead_ = errorCount_ = 0;
+    preferError_ = false;
+    logQueueStats();
     logHeap("after stop");
 }
 
@@ -70,18 +82,22 @@ void MqttService::handleMessage(String& topic, String& payload) {
     if (!topic.startsWith(active_.topic_prefix) ||
         topic.length() != active_.topic_prefix.length() + 7 ||
         !topic.endsWith("command")) return;
-    if (payload.length() > 256 || pendingReply_ != Reply::None) {
-        Serial.println("MQTT command dropped: oversized or busy");
+    if (payload.length() > 256) {
+        ++dropped_;
+        Serial.println("MQTT command dropped: oversized");
+        logQueueStats();
         return;
     }
     JsonDocument doc;
     if (deserializeJson(doc, payload, DeserializationOption::NestingLimit(3))) {
+        ++dropped_;
         Serial.println("MQTT invalid JSON");
         return;
     }
     JsonString id = doc["request_id"].as<JsonString>();
-    if (id.isNull() || id.size() == 0 || id.size() >= sizeof(pendingId_) ||
+    if (id.isNull() || id.size() == 0 || id.size() >= sizeof(Command::id) ||
         strlen(id.c_str()) != id.size()) {
+        ++dropped_;
         Serial.println("MQTT invalid request_id");
         return;
     }
@@ -89,38 +105,158 @@ void MqttService::handleMessage(String& topic, String& payload) {
         const char ch = id.c_str()[i];
         if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
               (ch >= '0' && ch <= '9') || ch == '-' || ch == '_')) {
-            Serial.println("MQTT invalid request_id characters");
+            ++dropped_;
+        Serial.println("MQTT invalid request_id characters");
             return;
         }
     }
-    memcpy(pendingId_, id.c_str(), id.size() + 1);
+    if (count_ == MQTT_COMMAND_QUEUE_SIZE) {
+        ++dropped_;
+        ++rejected_;
+        if (errorCount_ < MQTT_ERROR_QUEUE_SIZE) {
+            auto& entry = errors_[(errorHead_ + errorCount_) % MQTT_ERROR_QUEUE_SIZE];
+            memcpy(entry.id, id.c_str(), id.size() + 1);
+            ++errorCount_;
+        } else {
+            ++lostErrorReplies_;
+        }
+        Serial.printf("MQTT queue full; dropped id=%s\n", id.c_str());
+        logQueueStats();
+        return;
+    }
+    Command& cmd = queue_[(head_ + count_) % MQTT_COMMAND_QUEUE_SIZE];
+    cmd = Command{};
+    memcpy(cmd.id, id.c_str(), id.size() + 1);
+    cmd.queuedAt = millis();
+    ++count_;
+    ++accepted_;
+    Serial.printf("MQTT queued id=%s depth=%u\n", cmd.id, static_cast<unsigned>(count_));
     const char* action = doc["action"].as<const char*>();
-    pendingReply_ = !action ? Reply::InvalidAction :
-        (strcmp(action, "ping") == 0 ? Reply::Pong : Reply::UnknownAction);
+    if (!action) { cmd.reply = Reply::InvalidAction; return; }
+    if (strcmp(action, "ping") == 0) { cmd.reply = Reply::Pong; return; }
+    if (strcmp(action, "send_ir") != 0) { cmd.reply = Reply::UnknownAction; return; }
+    JsonString protocol = doc["protocol"].as<JsonString>();
+    if (protocol.isNull() || protocol.size() != 3 || memcmp(protocol.c_str(), "NEC", 3) != 0) {
+        cmd.reply = Reply::InvalidProtocol; return;
+    }
+    if (!doc["bits"].is<int>() || doc["bits"].as<int>() != 32) {
+        cmd.reply = Reply::InvalidBits; return;
+    }
+    JsonString code = doc["code"].as<JsonString>();
+    if (code.isNull() || code.size() == 0 || code.size() > 8) {
+        cmd.reply = Reply::InvalidCode; return;
+    }
+    uint32_t value = 0;
+    for (size_t i = 0; i < code.size(); ++i) {
+        char ch = code.c_str()[i];
+        uint32_t digit;
+        if (ch >= '0' && ch <= '9') digit = ch - '0';
+        else if (ch >= 'A' && ch <= 'F') digit = ch - 'A' + 10;
+        else if (ch >= 'a' && ch <= 'f') digit = ch - 'a' + 10;
+        else { cmd.reply = Reply::InvalidCode; return; }
+        value = (value << 4) | digit;
+    }
+    cmd.code = value;
+    cmd.reply = Reply::SendIr;
 }
 
 bool MqttService::publishReply() {
-    if (pendingReply_ == Reply::None) return true;
-    const Reply reply = pendingReply_;
-    pendingReply_ = Reply::None;
+    // Alternate when both queues have work; never publish inside the callback.
+    if (errorCount_ && (!count_ || preferError_)) {
+        preferError_ = false;
+        return publishQueueFull();
+    }
+    if (!count_) return true;
+    preferError_ = true;
+    // Copy before publishing: QoS 1 publish may invoke the receive callback.
+    const Command cmd = queue_[head_];
+    head_ = (head_ + 1) % MQTT_COMMAND_QUEUE_SIZE;
+    --count_;
+    const Reply reply = cmd.reply;
+    Serial.printf("MQTT processing id=%s wait=%lu ms depth=%u\n", cmd.id,
+        millis() - cmd.queuedAt, static_cast<unsigned>(count_));
     JsonDocument doc;
-    doc["request_id"] = pendingId_;
+    doc["request_id"] = cmd.id;
     doc["success"] = reply == Reply::Pong;
     if (reply == Reply::Pong) {
         doc["action"] = "pong";
         doc["uptime"] = millis() / 1000UL;
         doc["free_heap"] = ESP.getFreeHeap();
         doc["wifi_rssi"] = WiFi.RSSI();
+    } else if (reply == Reply::SendIr) {
+        bool duplicate = false;
+        bool conflict = false;
+        for (const auto& entry : sent_) {
+            if (strcmp(entry.id, cmd.id) == 0) {
+                duplicate = true;
+                conflict = entry.code != cmd.code;
+                break;
+            }
+        }
+        if (conflict) {
+            doc["action"] = "error";
+            doc["error"] = "request_id_conflict";
+        } else {
+            if (!duplicate) {
+                ir_.sendNec(cmd.code);
+                ++executed_;
+                memcpy(sent_[nextSent_].id, cmd.id, strlen(cmd.id) + 1);
+                sent_[nextSent_].code = cmd.code;
+                nextSent_ = (nextSent_ + 1) % CACHE_SIZE;
+                Serial.printf("MQTT IR sent: NEC %08lX\n", static_cast<unsigned long>(cmd.code));
+            } else {
+                ++duplicates_;
+                Serial.println("MQTT duplicate IR command; transmission skipped");
+            }
+            doc["success"] = true;
+            doc["action"] = "send_ir";
+            doc["duplicate"] = duplicate;
+        }
     } else {
         doc["action"] = "error";
-        doc["error"] = reply == Reply::UnknownAction ? "unknown_action" : "invalid_action";
+        switch (reply) {
+            case Reply::InvalidProtocol: doc["error"] = "unsupported_protocol"; break;
+            case Reply::InvalidBits: doc["error"] = "invalid_bits"; break;
+            case Reply::InvalidCode: doc["error"] = "invalid_code"; break;
+            case Reply::UnknownAction: doc["error"] = "unknown_action"; break;
+            default: doc["error"] = "invalid_action"; break;
+        }
     }
     char payload[256];
     if (doc.overflowed() || measureJson(doc) >= sizeof(payload)) return false;
     serializeJson(doc, payload, sizeof(payload));
     if (!mqtt_.publish(active_.topic_prefix + "response", payload, false, 1)) return false;
-    Serial.println("MQTT response published");
+    Serial.printf("MQTT response published id=%s\n", cmd.id);
+    logQueueStats();
     return true;
+}
+
+bool MqttService::publishQueueFull() {
+    const Rejected entry = errors_[errorHead_];
+    errorHead_ = (errorHead_ + 1) % MQTT_ERROR_QUEUE_SIZE;
+    --errorCount_;
+    // IDs are validated ASCII alphanumeric, hyphen or underscore.
+    char payload[160];
+    const int n = snprintf(payload, sizeof(payload),
+        "{\"request_id\":\"%s\",\"success\":false,\"action\":\"error\",\"error\":\"queue_full\"}", entry.id);
+    if (n < 0 || static_cast<size_t>(n) >= sizeof(payload) ||
+        !mqtt_.publish(active_.topic_prefix + "response", payload, false, 1)) {
+        ++lostErrorReplies_;
+        return false;
+    }
+    ++errorReplies_;
+    Serial.printf("MQTT queue_full response published id=%s\n", entry.id);
+    logQueueStats();
+    return true;
+}
+
+void MqttService::logQueueStats() {
+    Serial.printf("MQTT queue stats: accepted=%lu executed_ir=%lu duplicates=%lu dropped=%lu depth=%u rejected=%lu error_replies=%lu error_lost=%lu error_depth=%u\n",
+        static_cast<unsigned long>(accepted_), static_cast<unsigned long>(executed_),
+        static_cast<unsigned long>(duplicates_), static_cast<unsigned long>(dropped_),
+        static_cast<unsigned>(count_), static_cast<unsigned long>(rejected_),
+        static_cast<unsigned long>(errorReplies_), static_cast<unsigned long>(lostErrorReplies_),
+        static_cast<unsigned>(errorCount_));
 }
 
 void MqttService::scheduleRetry() {
@@ -132,6 +268,11 @@ void MqttService::loop() {
     const auto& c = config_.mqtt();
     if (configChanged(c)) {
         if (configured_) disconnect(true);
+        if (configured_ && (c.host != active_.host || c.port != active_.port ||
+            c.client_id != active_.client_id || c.topic_prefix != active_.topic_prefix)) {
+            memset(sent_, 0, sizeof(sent_));
+            nextSent_ = 0;
+        }
         active_ = c;
         configured_ = true;
         retryMs_ = 5000;
@@ -168,6 +309,14 @@ void MqttService::loop() {
         const bool replyOk = loopOk && publishReply();
         PERF_REPORT(replyStarted, "mqtt.publishReply", false);
         if (!loopOk || !replyOk) {
+            const int mqttError = static_cast<int>(mqtt_.lastError());
+            const int returnCode = static_cast<int>(mqtt_.returnCode());
+            char tlsMessage[128] = {};
+            const int tlsError = transport_.getLastSSLError(tlsMessage, sizeof(tlsMessage));
+            Serial.printf("MQTT failure stage=%s error=%d return_code=%d tls=%d rssi=%ld wifi_status=%d\n",
+                loopOk ? "publishReply" : "client.loop", mqttError, returnCode, tlsError,
+                static_cast<long>(WiFi.RSSI()), static_cast<int>(WiFi.status()));
+            logHeap("before failure disconnect");
             disconnect();
             Serial.println("MQTT connection lost");
             scheduleRetry();

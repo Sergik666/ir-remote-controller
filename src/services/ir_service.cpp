@@ -3,10 +3,14 @@
 
 void IRService::begin() { sender_.begin(); }
 
+void IRService::sendNec(uint32_t code) {
+    sender_.sendNEC(code, 32);
+}
+
 bool IRService::sendCommand(const String& name) {
     for (const auto& item : IR_COMMANDS) {
         if (name == item.name) {
-            sender_.sendNEC(item.code, 32);
+            sendNec(item.code);
             Serial.println("Sending: " + name);
             return true;
         }

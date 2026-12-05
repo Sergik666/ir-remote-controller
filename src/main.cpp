@@ -12,7 +12,7 @@ IRService irService(IR_SEND_PIN);
 WiFiService wifiService;
 ConfigService configService;
 WebService webService(irService, configService);
-MqttService mqttService(configService);
+MqttService mqttService(configService, irService);
 
 void setup() {
     Serial.begin(115200);

@@ -7,6 +7,7 @@ class IRService {
 public:
     explicit IRService(uint16_t pin) : sender_(pin) {}
     void begin();
+    void sendNec(uint32_t code);
     bool sendCommand(const String& name);
     String commandsJson() const;
 private:

@@ -164,3 +164,19 @@ This repository is the finished garland-specific prototype. Universal remote lea
 - [IRremoteESP8266](https://github.com/crankyoldgit/IRremoteESP8266)
 
 Hardware photos are from the project build. Garland and module product images are supplied reference images; their original listing and reuse rights have not been verified.
+
+## MQTT IR commands
+
+Publish to `ir/devices/<device_id>/command` with QoS 1 and retain disabled.
+
+```json
+{"request_id":"ir-001","action":"send_ir","protocol":"NEC","code":"FFA25D","bits":32}
+```
+
+NEC only, 32 bits, 1–8 hexadecimal digits without a prefix. Responses are published to `response` with QoS 1 and retain disabled. Success means the transmitter routine completed, not that the appliance received the signal. The last eight executed IR request IDs are cached in RAM; identical retries return `duplicate: true` without retransmission. Reusing a cached ID with another code returns `request_id_conflict`. Cache is lost on reboot, identity change or eviction. A fixed FIFO stores up to eight parsed commands (configurable with MQTT_COMMAND_QUEUE_SIZE, 1–16). One command is processed per service loop. Queue overflow returns a deferred `queue_full` error when the separate static rejection FIFO has capacity (MQTT_ERROR_QUEUE_SIZE, default 24, range 1–32). Normal and rejection replies alternate when both queues have work. Oversized or malformed requests and overflow of the rejection FIFO may receive no response. Pending commands are discarded on disconnect to avoid stale execution. The server should wait for a response and retry with the same request ID on timeout, subject to the bounded deduplication cache. Queue wait measures time after receipt, not network latency. Counters reset on reboot; executed_ir counts physical IR send calls, not ping or validation errors. Never retain commands.
+
+### Overflow diagnostics
+
+`rejected` counts command FIFO overflow, `error_replies` counts successful queue_full publications, `error_lost` counts rejection replies discarded or failed locally, and `error_depth` is the current rejection FIFO depth. A failed QoS 1 publish can have reached the broker; counters do not prove end-to-end delivery. Both queues are cleared on disconnect. A queue_full reply means that arrival was not admitted; it does not establish whether another arrival with the same ID executed.
+
+Run `python tools/mqtt_test/mqtt_test.py --mode overflow --count 16 --report overflow16-report.json` (or count 32). The test requires successful pings, at least one executed IR command and one explicit rejection, and no missing or unexpected responses. If no overflow occurs, the test exits nonzero. Normal burst mode still requires all IR commands to succeed.
