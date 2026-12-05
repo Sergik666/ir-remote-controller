@@ -7,6 +7,12 @@ namespace {
 constexpr time_t MIN_VALID_TIME = 1704067200; // 2024-01-01 UTC
 constexpr unsigned long MAX_RETRY_MS = 60000;
 BearSSL::X509List trustAnchor(MQTT_ROOT_CA);
+void logHeap(const char* stage) {
+    Serial.printf("MQTT heap [%s]: free=%u, max_block=%u, fragmentation=%u%%\n",
+        stage, static_cast<unsigned>(ESP.getFreeHeap()),
+        static_cast<unsigned>(ESP.getMaxFreeBlockSize()),
+        static_cast<unsigned>(ESP.getHeapFragmentation()));
+}
 }
 
 void MqttService::begin() {
@@ -33,6 +39,7 @@ void MqttService::disconnect(bool graceful) {
     // On network or publish failure, close transport without MQTT DISCONNECT
     // so the broker can publish the Last Will.
     transport_.stop();
+    logHeap("after stop");
 }
 
 bool MqttService::publishOnline() {
@@ -62,11 +69,11 @@ void MqttService::scheduleRetry() {
 void MqttService::loop() {
     const auto& c = config_.mqtt();
     if (configChanged(c)) {
-        disconnect(true);
+        if (configured_) disconnect(true);
         active_ = c;
         configured_ = true;
         retryMs_ = 5000;
-        nextAttempt_ = millis();
+        nextAttempt_ = millis() + 5000;
         waitingLogged_ = false;
         if (active_.enabled && active_.tls) {
             mqtt_.begin(active_.host.c_str(), active_.port, transport_);
@@ -103,6 +110,8 @@ void MqttService::loop() {
     Serial.printf("MQTT connecting to %s:%u; free heap: %u\n",
         active_.host.c_str(), static_cast<unsigned>(active_.port),
         static_cast<unsigned>(ESP.getFreeHeap()));
+    logHeap("before TLS");
+    yield();
     const String willTopic = active_.topic_prefix + "availability";
     mqtt_.setWill(willTopic.c_str(), "offline", true, 1);
     if (mqtt_.connect(active_.client_id.c_str(), active_.username.c_str(),
@@ -114,9 +123,11 @@ void MqttService::loop() {
             return;
         }
         retryMs_ = 5000;
+        logHeap("connected");
         Serial.printf("MQTT connected; free heap: %u\n",
             static_cast<unsigned>(ESP.getFreeHeap()));
     } else {
+        logHeap("connect failed");
         char error[128] = {};
         int tlsError = transport_.getLastSSLError(error, sizeof(error));
         Serial.printf("MQTT failed; error: %d; return code: %d; TLS: %d; free heap: %u\n",
