@@ -1,6 +1,7 @@
 #include "services/mqtt_service.h"
 #include "mqtt_root_ca.h"
 #include <time.h>
+#include <ArduinoJson.h>
 
 namespace {
 constexpr time_t MIN_VALID_TIME = 1704067200; // 2024-01-01 UTC
@@ -23,9 +24,34 @@ bool MqttService::configChanged(const MqttConfig& c) const {
         c.topic_prefix != active_.topic_prefix;
 }
 
-void MqttService::disconnect() {
-    if (mqtt_.connected()) mqtt_.disconnect();
+void MqttService::disconnect(bool graceful) {
+    if (graceful && mqtt_.connected() && WiFi.status() == WL_CONNECTED) {
+        if (mqtt_.publish(active_.topic_prefix + "availability", "offline", true, 1)) {
+            mqtt_.disconnect();
+        }
+    }
+    // On network or publish failure, close transport without MQTT DISCONNECT
+    // so the broker can publish the Last Will.
     transport_.stop();
+}
+
+bool MqttService::publishOnline() {
+    JsonDocument doc;
+    doc["hardware"] = "Wemos D1 R1";
+    doc["platform"] = "ESP8266";
+    doc["firmware_version"] = "1.1.0";
+    doc["ip_address"] = WiFi.localIP().toString();
+    doc["wifi_rssi"] = WiFi.RSSI();
+    doc["free_heap"] = ESP.getFreeHeap();
+    JsonObject capabilities = doc["capabilities"].to<JsonObject>();
+    capabilities["ir_send"] = true;
+    capabilities["ir_receive"] = false;
+    String payload;
+    if (doc.overflowed() || !serializeJson(doc, payload)) return false;
+    if (!mqtt_.publish(active_.topic_prefix + "info", payload, true, 1)) return false;
+    if (!mqtt_.publish(active_.topic_prefix + "availability", "online", true, 1)) return false;
+    Serial.println("MQTT device info and availability published");
+    return true;
 }
 
 void MqttService::scheduleRetry() {
@@ -36,7 +62,7 @@ void MqttService::scheduleRetry() {
 void MqttService::loop() {
     const auto& c = config_.mqtt();
     if (configChanged(c)) {
-        disconnect();
+        disconnect(true);
         active_ = c;
         configured_ = true;
         retryMs_ = 5000;
@@ -77,8 +103,16 @@ void MqttService::loop() {
     Serial.printf("MQTT connecting to %s:%u; free heap: %u\n",
         active_.host.c_str(), static_cast<unsigned>(active_.port),
         static_cast<unsigned>(ESP.getFreeHeap()));
+    const String willTopic = active_.topic_prefix + "availability";
+    mqtt_.setWill(willTopic.c_str(), "offline", true, 1);
     if (mqtt_.connect(active_.client_id.c_str(), active_.username.c_str(),
                       active_.password.c_str())) {
+        if (!publishOnline()) {
+            Serial.println("MQTT initial publication failed");
+            disconnect();
+            scheduleRetry();
+            return;
+        }
         retryMs_ = 5000;
         Serial.printf("MQTT connected; free heap: %u\n",
             static_cast<unsigned>(ESP.getFreeHeap()));

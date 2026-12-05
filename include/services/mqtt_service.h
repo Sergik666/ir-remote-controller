@@ -21,7 +21,8 @@ private:
     bool waitingLogged_ = false;
     unsigned long nextAttempt_ = 0;
     unsigned long retryMs_ = 5000;
-    void disconnect();
+    void disconnect(bool graceful = false);
+    bool publishOnline();
     void scheduleRetry();
     bool configChanged(const MqttConfig& c) const;
 };
