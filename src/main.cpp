@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include "perf_diagnostics.h"
 #include "services/ir_service.h"
 #include "services/wifi_service.h"
 #include "services/web_service.h"
@@ -24,7 +25,13 @@ void setup() {
 }
 
 void loop() {
+    IR_PERF_START(wifiStarted);
     wifiService.loop();
+    PERF_REPORT(wifiStarted, "wifi", true);
+    IR_PERF_START(httpStarted);
     webService.loop();
+    PERF_REPORT(httpStarted, "http", true);
+    IR_PERF_START(mqttStarted);
     mqttService.loop();
+    PERF_REPORT(mqttStarted, "mqtt", true);
 }

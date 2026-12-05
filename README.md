@@ -113,13 +113,25 @@ On Windows PowerShell use `curl.exe` instead of `curl`. GET `/api/commands` retu
 
 NEC address: `0x00`. Commands are defined in `include/ir_commands.h`. See [recorded commands](docs/garland_commands.md).
 
+## Performance diagnostics
+
+The `platformio.ini` build flags control timing logs:
+
+- `ENABLE_PERF_DIAGNOSTICS=1`: enable timing logs; `0`: compile them out.
+- `PERF_THRESHOLD_MS=100`: report operations taking at least 100 ms.
+
+Logs cover Wi-Fi, HTTP, MQTT, the MQTT client loop and reply publication.
+MQTT heap diagnostics remain enabled independently. Rebuild and upload after
+changing flags. Web assets are embedded during the build; do not upload a
+filesystem image for these changes, as it can overwrite stored settings.
+
 ## Troubleshooting
 
 | Symptom | Check |
 |---|---|
 | `wifi_config.h` missing | Create it in `include/`, not `src/`; check the extension. |
 | Wi-Fi never connects | Check SSID/password and 2.4 GHz network. |
-| `Not found` on home page | Upload LittleFS separately; check that `data/index.html`, `style.css`, `app.js` exist. |
+| `Not found` on home page | Check that the web assets exist in `data/`, then rebuild and upload the firmware. |
 | COM port busy | Close Serial Monitor before uploading. |
 | Garlands do not respond | Check GPIO12, power, common ground, line of sight and compatibility. |
 | Old web interface | Refresh without cache (Ctrl+F5). |

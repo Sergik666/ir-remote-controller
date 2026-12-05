@@ -2,6 +2,7 @@
 #include "mqtt_root_ca.h"
 #include <time.h>
 #include <ArduinoJson.h>
+#include "perf_diagnostics.h"
 
 namespace {
 constexpr time_t MIN_VALID_TIME = 1704067200; // 2024-01-01 UTC
@@ -160,7 +161,13 @@ void MqttService::loop() {
         return;
     }
     if (mqtt_.connected()) {
-        if (!mqtt_.loop() || !publishReply()) {
+        IR_PERF_START(loopStarted);
+        const bool loopOk = mqtt_.loop();
+        PERF_REPORT(loopStarted, "mqtt.client.loop", false);
+        IR_PERF_START(replyStarted);
+        const bool replyOk = loopOk && publishReply();
+        PERF_REPORT(replyStarted, "mqtt.publishReply", false);
+        if (!loopOk || !replyOk) {
             disconnect();
             Serial.println("MQTT connection lost");
             scheduleRetry();

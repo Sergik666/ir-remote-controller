@@ -21,6 +21,9 @@ void WebService::begin() {
         server_.sendHeader("Cache-Control", "no-cache");
         server_.send_P(200, "application/javascript; charset=utf-8", WEB_APP);
     });
+    server_.on("/favicon.ico", HTTP_GET, [this]() {
+        server_.send(204, "text/plain", "");
+    });
     server_.collectHeaders("Content-Type", "X-Settings-Request");
     server_.on("/settings", HTTP_GET, [this]() {
         if (!authorizeSettings()) return;
