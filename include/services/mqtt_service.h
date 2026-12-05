@@ -21,6 +21,11 @@ private:
     bool waitingLogged_ = false;
     unsigned long nextAttempt_ = 0;
     unsigned long retryMs_ = 5000;
+    char pendingId_[65] = {};
+    enum class Reply { None, Pong, UnknownAction, InvalidAction };
+    Reply pendingReply_ = Reply::None;
+    void handleMessage(String& topic, String& payload);
+    bool publishReply();
     void disconnect(bool graceful = false);
     bool publishOnline();
     void scheduleRetry();
