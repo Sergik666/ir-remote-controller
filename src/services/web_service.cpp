@@ -2,18 +2,15 @@
 #include <LittleFS.h>
 
 void WebService::begin() {
-    if (LittleFS.begin()) {
-        Serial.println("LittleFS mounted");
-        Dir dir = LittleFS.openDir("/");
-        while (dir.next()) {
-            Serial.printf("File: %s, Size: %u bytes\n", dir.fileName().c_str(), dir.fileSize());
-        }
-        server_.serveStatic("/", LittleFS, "/index.html");
-        server_.serveStatic("/style.css", LittleFS, "/style.css");
-        server_.serveStatic("/app.js", LittleFS, "/app.js");
-    } else {
-        Serial.println("LittleFS mount failed!");
-    }
+    // LittleFS is mounted by ConfigService before this service starts.
+    server_.on("/", HTTP_GET, [this]() {
+        File file = LittleFS.open("/index.html", "r");
+        if (!file) { server_.send(503, "text/plain", "Web UI unavailable"); return; }
+        server_.streamFile(file, "text/html");
+        file.close();
+    });
+    server_.serveStatic("/style.css", LittleFS, "/style.css");
+    server_.serveStatic("/app.js", LittleFS, "/app.js");
     server_.on("/api/commands", HTTP_GET, [this]() {
         server_.send(200, "application/json", ir_.commandsJson());
     });

@@ -2,19 +2,22 @@
 #include "services/ir_service.h"
 #include "services/wifi_service.h"
 #include "services/web_service.h"
+#include "services/config_service.h"
 
 constexpr uint16_t IR_SEND_PIN = 12;
 
 IRService irService(IR_SEND_PIN);
 WiFiService wifiService;
 WebService webService(irService);
+ConfigService configService;
 
 void setup() {
     Serial.begin(115200);
-
     irService.begin();
+    bool fsReady = configService.begin();
     wifiService.begin();
     webService.begin();
+    Serial.printf("Config storage: %s; MQTT: %s\n", fsReady ? "ready" : "unavailable", configService.mqtt().enabled ? "enabled" : "disabled");
 }
 
 void loop() {
