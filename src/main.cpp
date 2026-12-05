@@ -3,6 +3,7 @@
 #include "services/wifi_service.h"
 #include "services/web_service.h"
 #include "services/config_service.h"
+#include "services/mqtt_service.h"
 
 constexpr uint16_t IR_SEND_PIN = 12;
 
@@ -10,6 +11,7 @@ IRService irService(IR_SEND_PIN);
 WiFiService wifiService;
 ConfigService configService;
 WebService webService(irService, configService);
+MqttService mqttService(configService);
 
 void setup() {
     Serial.begin(115200);
@@ -17,10 +19,12 @@ void setup() {
     bool fsReady = configService.begin();
     wifiService.begin();
     webService.begin();
+    mqttService.begin();
     Serial.printf("Config storage: %s; MQTT: %s\n", fsReady ? "ready" : "unavailable", configService.mqtt().enabled ? "enabled" : "disabled");
 }
 
 void loop() {
     wifiService.loop();
     webService.loop();
+    mqttService.loop();
 }
