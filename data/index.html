@@ -8,16 +8,17 @@
 </head>
 <body>
     <main class="remote">
-        <h1>ESP IR Remote</h1>
-        <p id="status">Connecting...</p>
-
+        <header class="remote-header">
+            <h1>ESP IR Remote</h1>
+            <a class="settings-link" href="/settings" aria-label="Settings" title="Settings">&#9881;</a>
+        </header>
+        <p id="status" role="status">Connecting...</p>
+        <p class="mqtt-status">MQTT: not available yet</p>
         <div class="power">
             <button class="on" data-command="on">ON</button>
             <button class="off" data-command="off">OFF</button>
         </div>
-
-        <button class="timer" data-command="timer">TIMER</button>
-
+        <button class="timer" data-command="timer">Timer</button>
         <h2>Modes</h2>
         <div class="modes">
             <button data-command="mode1">1</button>
@@ -29,14 +30,12 @@
             <button data-command="mode7">7</button>
             <button data-command="mode8">8</button>
         </div>
-
         <h2>Brightness</h2>
         <div class="brightness">
-            <button data-command="brightness_down">−</button>
-            <button data-command="brightness_up">+</button>
+            <button data-command="brightness_down" aria-label="Decrease brightness">&minus;</button>
+            <button data-command="brightness_up" aria-label="Increase brightness">+</button>
         </div>
     </main>
-
     <script src="/app.js"></script>
 </body>
 </html>

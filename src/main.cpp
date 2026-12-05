@@ -8,8 +8,8 @@ constexpr uint16_t IR_SEND_PIN = 12;
 
 IRService irService(IR_SEND_PIN);
 WiFiService wifiService;
-WebService webService(irService);
 ConfigService configService;
+WebService webService(irService, configService);
 
 void setup() {
     Serial.begin(115200);
