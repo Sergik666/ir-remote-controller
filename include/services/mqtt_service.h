@@ -11,6 +11,7 @@ public:
     MqttService(ConfigService& config, IRService& ir) : config_(config), ir_(ir) {}
     void begin();
     void loop();
+    const char* status();
     bool isConnected() { return mqtt_.connected(); }
 private:
     ConfigService& config_;
@@ -19,6 +20,7 @@ private:
     BearSSL::WiFiClientSecure transport_;
     MQTTClient mqtt_{512};
     bool configured_ = false;
+    bool attempted_ = false;
     bool ntpStarted_ = false;
     bool waitingLogged_ = false;
     unsigned long nextAttempt_ = 0;

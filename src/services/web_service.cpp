@@ -31,6 +31,7 @@ void WebService::begin() {
     });
     server_.on("/api/settings/mqtt", HTTP_GET, [this]() { getSettings(); });
     server_.on("/api/settings/mqtt", HTTP_POST, [this]() { saveSettings(); });
+    server_.on("/api/mqtt/status", HTTP_GET, [this]() { getMqttStatus(); });
     server_.on("/api/commands", HTTP_GET, [this]() {
         server_.send(200, "application/json", ir_.commandsJson());
     });
@@ -114,4 +115,25 @@ void WebService::saveSettings() {
     if (!c.password.length() && c.username == config_.mqtt().username && c.host == config_.mqtt().host && c.port == config_.mqtt().port && c.client_id == config_.mqtt().client_id && c.topic_prefix == config_.mqtt().topic_prefix) c.password = config_.mqtt().password;
     if (!config_.save(c)) { server_.send(400, "text/plain", "Invalid settings or storage error"); return; }
     server_.send(200, "application/json", "{\"success\":true}");
+}
+
+void WebService::getMqttStatus() {
+    const auto& c = config_.mqtt();
+    const bool wifi = WiFi.status() == WL_CONNECTED;
+    const char* state = mqtt_.status();
+    char payload[256];
+    const int n = snprintf(payload, sizeof(payload),
+        "{\"enabled\":%s,\"status\":\"%s\",\"connected\":%s,\"tls\":%s,"
+        "\"wifi_connected\":%s,\"wifi_rssi\":%ld,\"free_heap\":%u,\"uptime\":%lu}",
+        c.enabled ? "true" : "false", state,
+        strcmp(state, "connected") == 0 ? "true" : "false",
+        c.tls ? "true" : "false", wifi ? "true" : "false",
+        wifi ? static_cast<long>(WiFi.RSSI()) : 0L,
+        static_cast<unsigned>(ESP.getFreeHeap()), millis() / 1000UL);
+    server_.sendHeader("Cache-Control", "no-store");
+    if (n < 0 || static_cast<size_t>(n) >= sizeof(payload)) {
+        server_.send(500, "application/json", "{\"error\":\"status_overflow\"}");
+        return;
+    }
+    server_.send(200, "application/json", payload);
 }

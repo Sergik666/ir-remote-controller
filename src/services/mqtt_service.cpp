@@ -264,6 +264,16 @@ void MqttService::scheduleRetry() {
     retryMs_ = min(retryMs_ * 2UL, MAX_RETRY_MS);
 }
 
+const char* MqttService::status() {
+    const auto& c = config_.mqtt();
+    if (!c.enabled || !c.tls) return "disabled";
+    if (WiFi.status() != WL_CONNECTED) return "waiting_wifi";
+    if (time(nullptr) < MIN_VALID_TIME) return "waiting_time";
+    if (configChanged(c)) return "connecting";
+    if (mqtt_.connected()) return "connected";
+    return attempted_ ? "reconnecting" : "connecting";
+}
+
 void MqttService::loop() {
     const auto& c = config_.mqtt();
     if (configChanged(c)) {
@@ -275,6 +285,7 @@ void MqttService::loop() {
         }
         active_ = c;
         configured_ = true;
+        attempted_ = false;
         retryMs_ = 5000;
         nextAttempt_ = millis() + 5000;
         waitingLogged_ = false;
@@ -324,6 +335,7 @@ void MqttService::loop() {
         return;
     }
     if (static_cast<int32_t>(millis() - nextAttempt_) < 0) return;
+    attempted_ = true;
     Serial.printf("MQTT connecting to %s:%u; free heap: %u\n",
         active_.host.c_str(), static_cast<unsigned>(active_.port),
         static_cast<unsigned>(ESP.getFreeHeap()));
