@@ -48,3 +48,8 @@ button:disabled { opacity: 0.5; cursor: wait; }
     .remote { padding: 18px; }
     h1 { font-size: 21px; }
 }
+
+.mqtt-status::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; margin-right: 6px; }
+.mqtt-status[data-state="connected"] { color: #4ade80; }
+.mqtt-status[data-state="connecting"], .mqtt-status[data-state="reconnecting"], .mqtt-status[data-state="waiting_wifi"], .mqtt-status[data-state="waiting_time"] { color: #fbbf24; }
+.mqtt-status[data-state="unreachable"] { color: #f87171; }
