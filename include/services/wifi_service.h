@@ -15,5 +15,5 @@ private:
 
     unsigned long lastReconnectAttempt = 0;
 
-    static constexpr unsigned long RECONNECT_INTERVAL = 15000;
+    static constexpr unsigned long RECONNECT_INTERVAL = 120000UL;
 };

@@ -4,6 +4,17 @@
 void WiFiService::begin() {
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
+
+    const auto previousSleepMode = WiFi.getSleepMode();
+    const bool sleepConfigured = WiFi.setSleepMode(WIFI_NONE_SLEEP);
+
+    Serial.printf(
+        "WiFi sleep: previous=%d current=%d result=%s\n",
+        static_cast<int>(previousSleepMode),
+        static_cast<int>(WiFi.getSleepMode()),
+        sleepConfigured ? "OK" : "FAIL"
+    );
+
     WiFi.setAutoReconnect(true);
 
     connectedHandler = WiFi.onStationModeGotIP(
@@ -31,16 +42,21 @@ void WiFiService::begin() {
 }
 
 void WiFiService::loop() {
+    const unsigned long now = millis();
+
     if (isConnected()) {
+        lastReconnectAttempt = now;
         return;
     }
-
-    unsigned long now = millis();
 
     if (now - lastReconnectAttempt >= RECONNECT_INTERVAL) {
         lastReconnectAttempt = now;
 
-        Serial.println("Reconnecting to WiFi...");
+        Serial.printf(
+            "WiFi recovery: forcing reconnect, status=%d\n",
+            static_cast<int>(WiFi.status())
+        );
+
         WiFi.reconnect();
     }
 }
