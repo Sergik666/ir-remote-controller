@@ -64,7 +64,7 @@ bool MqttService::publishOnline() {
     JsonDocument doc;
     doc["hardware"] = "Wemos D1 R1";
     doc["platform"] = "ESP8266";
-    doc["firmware_version"] = "1.2.2";
+    doc["firmware_version"] = "1.3.0";
     doc["ip_address"] = WiFi.localIP().toString();
     doc["wifi_rssi"] = WiFi.RSSI();
     doc["free_heap"] = ESP.getFreeHeap();
@@ -72,6 +72,7 @@ bool MqttService::publishOnline() {
     capabilities["ir_send"] = true;
     capabilities["ir_receive"] = false;
     capabilities["restore_plan"] = true;
+    capabilities["restore_admin"] = true;
     String payload;
     if (doc.overflowed() || !serializeJson(doc, payload)) return false;
     if (!mqtt_.publish(active_.topic_prefix + "info", payload, true, 1)) return false;
@@ -136,6 +137,22 @@ void MqttService::handleMessage(String& topic, String& payload) {
     const char* action = doc["action"].as<const char*>();
     if (!action) { cmd.reply = Reply::InvalidAction; return; }
     if (strcmp(action, "ping") == 0) { cmd.reply = Reply::Pong; return; }
+    if (strcmp(action, "get_restore") == 0 || strcmp(action, "clear_restore") == 0) {
+        if (doc.size() != 2) { cmd.reply = Reply::InvalidRestore; return; }
+        cmd.reply = strcmp(action, "get_restore") == 0 ? Reply::GetRestore : Reply::ClearRestore;
+        return;
+    }
+    if (strcmp(action, "configure_restore") == 0) {
+        if (doc.size() != 4 || !doc["enabled"].is<bool>() || !doc["boot_delay_ms"].is<int>()) {
+            cmd.reply = Reply::InvalidRestore; return;
+        }
+        const int delay = doc["boot_delay_ms"].as<int>();
+        if (delay < 1000 || delay > 30000) { cmd.reply = Reply::InvalidRestore; return; }
+        // Reuse the existing queue code field; no per-command plan allocation.
+        cmd.code = static_cast<uint32_t>(delay) | (doc["enabled"].as<bool>() ? 0x10000UL : 0);
+        cmd.reply = Reply::ConfigureRestore;
+        return;
+    }
     if (strcmp(action, "save_restore") == 0) {
         if (restorePending_) { cmd.reply = Reply::RestoreBusy; return; }
         JsonString steps = doc["steps"].as<JsonString>();
@@ -185,6 +202,7 @@ bool MqttService::publishReply() {
     head_ = (head_ + 1) % MQTT_COMMAND_QUEUE_SIZE;
     --count_;
     const Reply reply = cmd.reply;
+    char encoded[RESTORE_MAX_STEPS * 12 + 1] = {};
     Serial.printf("MQTT processing id=%s wait=%lu ms depth=%u\n", cmd.id,
         millis() - cmd.queuedAt, static_cast<unsigned>(count_));
     JsonDocument doc;
@@ -248,6 +266,51 @@ bool MqttService::publishReply() {
             doc["enabled"] = restore_.plan().enabled;
             Serial.println("MQTT restore plan synchronized");
         }
+    } else if (reply == Reply::GetRestore || reply == Reply::ConfigureRestore || reply == Reply::ClearRestore) {
+        const bool write = reply != Reply::GetRestore;
+        bool duplicate = false;
+        if (write) {
+            for (const auto& entry : sent_) {
+                if (strcmp(entry.id, cmd.id) == 0) { duplicate = true; break; }
+            }
+        }
+        const char* error = nullptr;
+        if (duplicate) error = "request_id_conflict";
+        else if (write && restore_.busy()) error = "restore_busy";
+        else if (write && !restore_.storageReady()) error = "restore_storage_error";
+        else if (reply == Reply::ConfigureRestore && (cmd.code & 0x10000UL) && !restore_.plan().count)
+            error = "restore_no_plan";
+        else if (reply == Reply::ConfigureRestore &&
+                 !restore_.configure((cmd.code & 0x10000UL) != 0, static_cast<uint16_t>(cmd.code)))
+            error = "restore_storage_error";
+        else if (reply == Reply::ClearRestore && !restore_.clear())
+            error = "restore_storage_error";
+
+        if (error) {
+            doc["action"] = "error";
+            doc["error"] = error;
+        } else {
+            if (write) {
+                memcpy(sent_[nextSent_].id, cmd.id, strlen(cmd.id) + 1);
+                sent_[nextSent_].restore = true;
+                sent_[nextSent_].code = 0;
+                nextSent_ = (nextSent_ + 1) % CACHE_SIZE;
+            }
+            const auto& plan = restore_.plan();
+            if (!RestoreService::encodeSteps(plan, encoded, sizeof(encoded))) return false;
+            doc["success"] = true;
+            doc["action"] = reply == Reply::GetRestore ? "get_restore" :
+                reply == Reply::ConfigureRestore ? "configure_restore" : "clear_restore";
+            doc["enabled"] = plan.enabled;
+            doc["boot_delay_ms"] = plan.boot_delay_ms;
+            doc["steps"] = encoded;
+            doc["storage_ready"] = restore_.storageReady();
+            doc["file_status"] = restore_.fileStatus();
+            doc["boot_status"] = restore_.bootStatus();
+            doc["steps_sent"] = restore_.sent();
+            doc["boot_steps"] = restore_.bootCount();
+            if (write) Serial.println("MQTT restore settings saved");
+        }
     } else {
         doc["action"] = "error";
         switch (reply) {
@@ -260,7 +323,8 @@ bool MqttService::publishReply() {
             default: doc["error"] = "invalid_action"; break;
         }
     }
-    char payload[256];
+    // Full restore snapshot (8 compact steps) plus 64-byte request ID fits.
+    char payload[416];
     if (doc.overflowed() || measureJson(doc) >= sizeof(payload)) return false;
     serializeJson(doc, payload, sizeof(payload));
     if (!mqtt_.publish(active_.topic_prefix + "response", payload, false, 1)) return false;

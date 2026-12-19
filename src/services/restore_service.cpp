@@ -202,3 +202,31 @@ bool RestoreService::saveSteps(const RestorePlan& steps) {
     if (!next.count) return false;
     return save(next);
 }
+
+// Settings changes never replay IR or replace the current stored steps.
+bool RestoreService::configure(bool enabled, uint16_t bootDelayMs) {
+    RestorePlan next = plan_;
+    next.enabled = enabled;
+    next.boot_delay_ms = bootDelayMs;
+    return save(next);
+}
+
+bool RestoreService::clear() {
+    RestorePlan next;
+    next.boot_delay_ms = plan_.boot_delay_ms;
+    return save(next);
+}
+
+bool RestoreService::encodeSteps(const RestorePlan& plan, char* encoded, size_t capacity) {
+    if (!encoded || !valid(plan) || capacity < static_cast<size_t>(plan.count) * 12 + 1) return false;
+    constexpr char hex[] = "0123456789ABCDEF";
+    size_t at = 0;
+    for (uint8_t i = 0; i < plan.count; ++i) {
+        for (int shift = 28; shift >= 0; shift -= 4)
+            encoded[at++] = hex[(plan.steps[i].code >> shift) & 0xF];
+        for (int shift = 12; shift >= 0; shift -= 4)
+            encoded[at++] = hex[(plan.steps[i].delay_ms >> shift) & 0xF];
+    }
+    encoded[at] = '\0';
+    return true;
+}

@@ -23,6 +23,9 @@ public:
     bool save(const RestorePlan& plan);
     static bool decodeSteps(const char* encoded, size_t length, RestorePlan& plan);
     bool saveSteps(const RestorePlan& steps);
+    bool configure(bool enabled, uint16_t bootDelayMs);
+    bool clear();
+    static bool encodeSteps(const RestorePlan& plan, char* encoded, size_t capacity);
     static bool valid(const RestorePlan& plan);
     const RestorePlan& plan() const { return plan_; }
     bool storageReady() const { return storageReady_; }

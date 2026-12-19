@@ -101,5 +101,35 @@ int main() {
     custom.enabled=true; assert(tempOnly.save(custom));
     assert(tempOnly.saveSteps(decoded) && tempOnly.plan().enabled && tempOnly.plan().boot_delay_ms==7000);
     assert(ir.transmissions.size()==5);
+    // Stage 20: configure only changes policy, clear only changes saved plan.
+    char encoded[RESTORE_MAX_STEPS * 12 + 1] = {};
+    assert(RestoreService::encodeSteps(tempOnly.plan(), encoded, sizeof(encoded)));
+    assert(std::strcmp(encoded,"00FFE21D0000")==0);
+    assert(!RestoreService::encodeSteps(tempOnly.plan(), encoded, 12));
+    assert(tempOnly.configure(false, 1000));
+    assert(!tempOnly.plan().enabled && tempOnly.plan().boot_delay_ms==1000);
+    assert(tempOnly.plan().steps[0].code==0xFFE21D);
+    assert(tempOnly.configure(true, 30000));
+    assert(!tempOnly.configure(true, 999));
+    writes = LittleFS.writes;
+    assert(tempOnly.configure(true, 30000) && LittleFS.writes==writes);
+    LittleFS.failRename=true;
+    assert(!tempOnly.clear() && tempOnly.plan().enabled && tempOnly.plan().count==1);
+    LittleFS.failRename=false;
+    assert(tempOnly.clear() && !tempOnly.plan().enabled && tempOnly.plan().count==0);
+    assert(tempOnly.plan().boot_delay_ms==30000);
+    assert(RestoreService::encodeSteps(tempOnly.plan(), encoded, sizeof(encoded)) && !encoded[0]);
+    assert(!tempOnly.configure(true, 5000));
+    assert(tempOnly.saveSteps(decoded) && !tempOnly.plan().enabled && tempOnly.plan().count==1);
+    RestoreService afterClear(ir); afterClear.begin(true);
+    assert(!afterClear.busy() && !afterClear.plan().enabled && afterClear.plan().count==1);
+    auto maxPlan = p; maxPlan.count=RESTORE_MAX_STEPS;
+    for (uint8_t i=0; i<maxPlan.count; ++i) {
+        maxPlan.steps[i].code=0xFFFFFFFF; maxPlan.steps[i].delay_ms=1000;
+    }
+    assert(RestoreService::encodeSteps(maxPlan, encoded, sizeof(encoded)) && std::strlen(encoded)==96);
+    assert(!RestoreService::encodeSteps(maxPlan, encoded, 96));
+    assert(RestoreService::decodeSteps(encoded, std::strlen(encoded), decoded) && decoded.count==8);
+    assert(ir.transmissions.size()==5);
     std::cout << "Restore tests passed: validation, no-op save, failed writes, timing, OFF, wraparound, disabled, CRC, temp file and unavailable storage.\n";
 }

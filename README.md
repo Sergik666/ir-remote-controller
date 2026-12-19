@@ -181,10 +181,11 @@ NEC only, 32 bits, 1–8 hexadecimal digits without a prefix. Responses are publ
 
 Run `python tools/mqtt_test/mqtt_test.py --mode overflow --count 16 --report overflow16-report.json` (or count 32). The test requires successful pings, at least one executed IR command and one explicit rejection, and no missing or unexpected responses. If no overflow occurs, the test exits nonzero. Normal burst mode still requires all IR commands to succeed.
 
-## Restore on boot (19.2.2)
+## Restore on boot (20.0)
 
 Experimental local boot plan, independent of Wi-Fi and MQTT. Disabled by
 default; server 19.2 synchronizes successful user-view actions without
-changing the local enable flag. At boot the saved plan finishes before
+changing the enable flag. Server 20.0 manages restore settings on firmware
+1.3.0 or newer. At boot the saved plan finishes before
 Wi-Fi, HTTP and MQTT start.
 See [Restore on boot](docs/restore-on-boot.md).

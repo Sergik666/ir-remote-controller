@@ -1,8 +1,8 @@
-# Restore on boot (19.2.2)
+# Restore on boot (20.0)
 
 The controller restores a locally stored NEC 32-bit plan at power-up.
 With server 19.2, normal user-view buttons and successful sequences update
-this plan via MQTT. The locally configured enable flag and boot delay are
+this plan via MQTT. The enable flag and boot delay are
 preserved; saving a plan never sends IR. Diagnostics, admin live tests,
 direct local IR commands and incomplete sequences do not update the plan.
 
@@ -12,6 +12,28 @@ for a predictable result after a power outage affecting the appliance.
 The server sends a separate save only after all IR acknowledgements succeed.
 A power loss or lost acknowledgment between IR and saving can leave the
 previous plan stored; inspect the user-view feedback. No automatic retries.
+
+## Server administration (20.0)
+
+Firmware 1.3.0 advertises `restore_admin: true` in device info. The server
+administrator can read the live plan, enable/disable restore, set the boot
+wait and clear the plan in Device diagnostics. Settings changes do not
+transmit IR or change the last boot record. Configure preserves the latest
+saved steps; clear disables restore and removes all steps while preserving
+the configured boot wait. User commands can subsequently populate a new
+disabled plan. Enable only when at least one step is stored.
+
+MQTT command topic remains the existing device command topic (QoS 1,
+not retained). Actions: `get_restore` (request ID only), `configure_restore`
+(request ID, boolean enabled, integer boot_delay_ms), and `clear_restore`
+(request ID only). Successful replies use the same action and include the
+current snapshot: enabled, boot_delay_ms, compact steps (8 hex digits code
++ 4 hex digits delay per step), storage_ready, file_status, boot_status,
+steps_sent, boot_steps. The final two counters describe the last boot,
+not the current plan. Request IDs are correlated as before. Admin writes
+share the bounded recent-ID cache with other commands. No automatic retries.
+The response buffer is 416 bytes, compatible with the existing 512-byte
+MQTT client buffer for the supported topic and request ID lengths.
 
 ## Local configuration
 
@@ -72,7 +94,7 @@ Connecting to WiFi: ...
    available, defer the offline test until a safe opportunity.
 6. Test an OFF plan by configuring one step FFE21D, wait 0, and cycling
    power. After tests, use the server user view to synchronize the desired plan.
-   Disable restore locally if automatic replay is not wanted.
+   Disable restore locally or in server diagnostics if automatic replay is not wanted.
 
 A controller-only reboot does not guarantee the garland itself reset its
 brightness, so relative brightness commands can produce a different final

@@ -30,7 +30,7 @@ private:
     unsigned long nextAttempt_ = 0;
     unsigned long retryMs_ = 5000;
 
-    enum class Reply { None, Pong, UnknownAction, InvalidAction, SendIr, InvalidProtocol, InvalidCode, InvalidBits, SaveRestore, InvalidRestore, RestoreBusy };
+    enum class Reply { None, Pong, UnknownAction, InvalidAction, SendIr, InvalidProtocol, InvalidCode, InvalidBits, SaveRestore, GetRestore, ConfigureRestore, ClearRestore, InvalidRestore, RestoreBusy };
     struct Command { char id[65]; Reply reply; uint32_t code; unsigned long queuedAt; };
 #ifndef MQTT_COMMAND_QUEUE_SIZE
 #define MQTT_COMMAND_QUEUE_SIZE 8
