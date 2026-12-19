@@ -5,10 +5,11 @@
 #include <MQTT.h>
 #include "services/config_service.h"
 #include "services/ir_service.h"
+#include "services/restore_service.h"
 
 class MqttService {
 public:
-    MqttService(ConfigService& config, IRService& ir) : config_(config), ir_(ir) {}
+    MqttService(ConfigService& config, IRService& ir, RestoreService& restore) : config_(config), ir_(ir), restore_(restore) {}
     void begin();
     void loop();
     const char* status();
@@ -16,6 +17,9 @@ public:
 private:
     ConfigService& config_;
     IRService& ir_;
+    RestoreService& restore_;
+    RestorePlan pendingRestore_;
+    bool restorePending_ = false;
     MqttConfig active_;
     BearSSL::WiFiClientSecure transport_;
     MQTTClient mqtt_{512};
@@ -26,7 +30,7 @@ private:
     unsigned long nextAttempt_ = 0;
     unsigned long retryMs_ = 5000;
 
-    enum class Reply { None, Pong, UnknownAction, InvalidAction, SendIr, InvalidProtocol, InvalidCode, InvalidBits };
+    enum class Reply { None, Pong, UnknownAction, InvalidAction, SendIr, InvalidProtocol, InvalidCode, InvalidBits, SaveRestore, InvalidRestore, RestoreBusy };
     struct Command { char id[65]; Reply reply; uint32_t code; unsigned long queuedAt; };
 #ifndef MQTT_COMMAND_QUEUE_SIZE
 #define MQTT_COMMAND_QUEUE_SIZE 8
@@ -46,7 +50,7 @@ private:
     bool preferError_ = false;
     bool publishQueueFull();
     void logQueueStats();
-    struct SentCommand { char id[65]; uint32_t code; };
+    struct SentCommand { char id[65]; uint32_t code; bool restore; };
     static constexpr size_t CACHE_SIZE = 8;
     SentCommand sent_[CACHE_SIZE] = {};
     size_t nextSent_ = 0;

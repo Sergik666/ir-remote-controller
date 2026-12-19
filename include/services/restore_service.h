@@ -21,6 +21,8 @@ public:
     void begin(bool storageReady);
     void loop();
     bool save(const RestorePlan& plan);
+    static bool decodeSteps(const char* encoded, size_t length, RestorePlan& plan);
+    bool saveSteps(const RestorePlan& steps);
     static bool valid(const RestorePlan& plan);
     const RestorePlan& plan() const { return plan_; }
     bool storageReady() const { return storageReady_; }

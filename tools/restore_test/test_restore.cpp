@@ -81,5 +81,25 @@ int main() {
     RestoreService tempOnly(ir); tempOnly.begin(true);
     assert(!tempOnly.busy() && !std::strcmp(tempOnly.fileStatus(),"missing"));
     assert(tempOnly.save(p));
+    // MQTT payload decode and persistence preserve local enable/delay.
+    RestorePlan decoded;
+    const char* packed = "00FFA25D000000FF7A8501F400FF10EF01F400FF10EF01F4";
+    assert(RestoreService::decodeSteps(packed, std::strlen(packed), decoded));
+    assert(decoded.count==4 && decoded.steps[3].code==0xFF10EF && decoded.steps[3].delay_ms==500);
+    assert(!RestoreService::decodeSteps("",0,decoded));
+    assert(!RestoreService::decodeSteps("00FF10EZ0000",12,decoded));
+    assert(!RestoreService::decodeSteps("00FF10EF1389",12,decoded));
+    assert(!RestoreService::decodeSteps("00FF10EF138800FF10EF1388",24,decoded));
+    assert(RestoreService::decodeSteps("00FFE21D0000",12,decoded));
+    auto custom = p; custom.enabled=false; custom.boot_delay_ms=7000;
+    assert(tempOnly.save(custom));
+    assert(tempOnly.saveSteps(decoded));
+    assert(!tempOnly.plan().enabled && tempOnly.plan().boot_delay_ms==7000);
+    assert(tempOnly.plan().count==1 && tempOnly.plan().steps[0].code==0xFFE21D);
+    auto writes = LittleFS.writes;
+    assert(tempOnly.saveSteps(decoded) && LittleFS.writes==writes);
+    custom.enabled=true; assert(tempOnly.save(custom));
+    assert(tempOnly.saveSteps(decoded) && tempOnly.plan().enabled && tempOnly.plan().boot_delay_ms==7000);
+    assert(ir.transmissions.size()==5);
     std::cout << "Restore tests passed: validation, no-op save, failed writes, timing, OFF, wraparound, disabled, CRC, temp file and unavailable storage.\n";
 }

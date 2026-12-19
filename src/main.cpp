@@ -17,8 +17,8 @@ constexpr uint16_t IR_SEND_PIN = 12;
 IRService irService(IR_SEND_PIN);
 WiFiService wifiService;
 ConfigService configService;
-MqttService mqttService(configService, irService);
 RestoreService restoreService(irService);
+MqttService mqttService(configService, irService, restoreService);
 WebService webService(irService, configService, mqttService, restoreService);
 
 static void logNetworkHeap() {
@@ -40,9 +40,23 @@ static void logNetworkHeap() {
 
 void setup() {
     Serial.begin(115200);
+    Serial.printf("BOOT reset: %s; ESP8266 core: %s\n",
+        ESP.getResetReason().c_str(), ESP.getCoreVersion().c_str());
     irService.begin();
+    // ESP8266 Arduino core 3.x leaves WiFi off at boot by default.
+    // Do not touch the radio until the existing WiFiService::begin().
     bool fsReady = configService.begin();
     restoreService.begin(fsReady);
+    if (restoreService.busy()) {
+        Serial.println("RESTORE network startup deferred");
+        // The validated plan bounds this phase to 30 s boot wait + 8 s
+        // step delays + IR transmissions. Yield to the ESP8266 watchdog.
+        while (restoreService.busy()) {
+            restoreService.loop();
+            delay(1);
+        }
+    }
+    // No WiFi, HTTP, NTP or MQTT startup before the final IR step.
     wifiService.begin();
     webService.begin();
     mqttService.begin();
@@ -50,7 +64,6 @@ void setup() {
 }
 
 void loop() {
-    restoreService.loop();
     IR_PERF_START(wifiStarted);
     wifiService.loop();
     PERF_REPORT(wifiStarted, "wifi", true);
@@ -58,8 +71,7 @@ void loop() {
     webService.loop();
     PERF_REPORT(httpStarted, "http", true);
     IR_PERF_START(mqttStarted);
-    // Prevent network/TLS stalls or incoming IR from interrupting boot restore.
-    if (!restoreService.busy()) mqttService.loop();
+    mqttService.loop();
     PERF_REPORT(mqttStarted, "mqtt", true);
     logNetworkHeap();
 }

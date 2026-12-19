@@ -55,6 +55,7 @@ void MqttService::disconnect(bool graceful) {
     lostErrorReplies_ += errorCount_;
     errorHead_ = errorCount_ = 0;
     preferError_ = false;
+    restorePending_ = false;
     logQueueStats();
     logHeap("after stop");
 }
@@ -63,13 +64,14 @@ bool MqttService::publishOnline() {
     JsonDocument doc;
     doc["hardware"] = "Wemos D1 R1";
     doc["platform"] = "ESP8266";
-    doc["firmware_version"] = "1.1.0";
+    doc["firmware_version"] = "1.2.2";
     doc["ip_address"] = WiFi.localIP().toString();
     doc["wifi_rssi"] = WiFi.RSSI();
     doc["free_heap"] = ESP.getFreeHeap();
     JsonObject capabilities = doc["capabilities"].to<JsonObject>();
     capabilities["ir_send"] = true;
     capabilities["ir_receive"] = false;
+    capabilities["restore_plan"] = true;
     String payload;
     if (doc.overflowed() || !serializeJson(doc, payload)) return false;
     if (!mqtt_.publish(active_.topic_prefix + "info", payload, true, 1)) return false;
@@ -134,6 +136,16 @@ void MqttService::handleMessage(String& topic, String& payload) {
     const char* action = doc["action"].as<const char*>();
     if (!action) { cmd.reply = Reply::InvalidAction; return; }
     if (strcmp(action, "ping") == 0) { cmd.reply = Reply::Pong; return; }
+    if (strcmp(action, "save_restore") == 0) {
+        if (restorePending_) { cmd.reply = Reply::RestoreBusy; return; }
+        JsonString steps = doc["steps"].as<JsonString>();
+        if (steps.isNull() || !RestoreService::decodeSteps(steps.c_str(), steps.size(), pendingRestore_)) {
+            cmd.reply = Reply::InvalidRestore; return;
+        }
+        restorePending_ = true;
+        cmd.reply = Reply::SaveRestore;
+        return;
+    }
     if (strcmp(action, "send_ir") != 0) { cmd.reply = Reply::UnknownAction; return; }
     JsonString protocol = doc["protocol"].as<JsonString>();
     if (protocol.isNull() || protocol.size() != 3 || memcmp(protocol.c_str(), "NEC", 3) != 0) {
@@ -189,7 +201,7 @@ bool MqttService::publishReply() {
         for (const auto& entry : sent_) {
             if (strcmp(entry.id, cmd.id) == 0) {
                 duplicate = true;
-                conflict = entry.code != cmd.code;
+                conflict = entry.restore || entry.code != cmd.code;
                 break;
             }
         }
@@ -202,6 +214,7 @@ bool MqttService::publishReply() {
                 ++executed_;
                 memcpy(sent_[nextSent_].id, cmd.id, strlen(cmd.id) + 1);
                 sent_[nextSent_].code = cmd.code;
+                sent_[nextSent_].restore = false;
                 nextSent_ = (nextSent_ + 1) % CACHE_SIZE;
                 Serial.printf("MQTT IR sent: NEC %08lX\n", static_cast<unsigned long>(cmd.code));
             } else {
@@ -212,11 +225,36 @@ bool MqttService::publishReply() {
             doc["action"] = "send_ir";
             doc["duplicate"] = duplicate;
         }
+    } else if (reply == Reply::SaveRestore) {
+        const RestorePlan plan = pendingRestore_;
+        restorePending_ = false;
+        bool duplicate = false;
+        for (const auto& entry : sent_) {
+            if (strcmp(entry.id, cmd.id) == 0) { duplicate = true; break; }
+        }
+        if (duplicate) {
+            doc["action"] = "error";
+            doc["error"] = "request_id_conflict";
+        } else if (!restore_.saveSteps(plan)) {
+            doc["action"] = "error";
+            doc["error"] = "restore_storage_error";
+        } else {
+            memcpy(sent_[nextSent_].id, cmd.id, strlen(cmd.id) + 1);
+            sent_[nextSent_].restore = true;
+            sent_[nextSent_].code = 0;
+            nextSent_ = (nextSent_ + 1) % CACHE_SIZE;
+            doc["success"] = true;
+            doc["action"] = "save_restore";
+            doc["enabled"] = restore_.plan().enabled;
+            Serial.println("MQTT restore plan synchronized");
+        }
     } else {
         doc["action"] = "error";
         switch (reply) {
             case Reply::InvalidProtocol: doc["error"] = "unsupported_protocol"; break;
             case Reply::InvalidBits: doc["error"] = "invalid_bits"; break;
+            case Reply::InvalidRestore: doc["error"] = "invalid_restore"; break;
+            case Reply::RestoreBusy: doc["error"] = "restore_busy"; break;
             case Reply::InvalidCode: doc["error"] = "invalid_code"; break;
             case Reply::UnknownAction: doc["error"] = "unknown_action"; break;
             default: doc["error"] = "invalid_action"; break;

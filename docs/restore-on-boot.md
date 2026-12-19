@@ -1,11 +1,17 @@
-# Restore on boot (19.1)
+# Restore on boot (19.2.2)
 
-This is the first firmware-only stage. It restores an explicitly configured
-NEC 32-bit plan at power-up. The current cloud protocol is unchanged:
-normal IR commands, cloud sequences and diagnostics do **not** save or
-update the boot plan yet. Automatic last-action synchronization is a later
-stage. Do not leave an ON plan enabled if you need a later ordinary OFF to
-be remembered automatically.
+The controller restores a locally stored NEC 32-bit plan at power-up.
+With server 19.2, normal user-view buttons and successful sequences update
+this plan via MQTT. The locally configured enable flag and boot delay are
+preserved; saving a plan never sends IR. Diagnostics, admin live tests,
+direct local IR commands and incomplete sequences do not update the plan.
+
+One plan is stored per controller, not per appliance. Relative commands
+such as Brightness down alone are not a complete state; use a full sequence
+for a predictable result after a power outage affecting the appliance.
+The server sends a separate save only after all IR acknowledgements succeed.
+A power loss or lost acknowledgment between IR and saving can leave the
+previous plan stored; inspect the user-view feedback. No automatic retries.
 
 ## Local configuration
 
@@ -49,11 +55,13 @@ edits. "transmitted" means all IR signals were sent, not physical confirmation.
 
 ```
 RESTORE scheduled: 4 steps, boot wait=5000 ms
+RESTORE network startup deferred
 RESTORE IR sent 1/4: NEC 00FFA25D
 RESTORE IR sent 2/4: NEC 00FF7A85
 RESTORE IR sent 3/4: NEC 00FF10EF
 RESTORE IR sent 4/4: NEC 00FF10EF
 RESTORE complete
+Connecting to WiFi: ...
 ```
 
 4. Check that the boot sequence is not repeated when MQTT or Wi-Fi reconnects.
@@ -63,8 +71,8 @@ RESTORE complete
    garland. Restore its Wi-Fi access afterward. If that setting is not
    available, defer the offline test until a safe opportunity.
 6. Test an OFF plan by configuring one step FFE21D, wait 0, and cycling
-   power. Disable restore and save after tests unless the saved fixed plan
-   is explicitly desired at every boot.
+   power. After tests, use the server user view to synchronize the desired plan.
+   Disable restore locally if automatic replay is not wanted.
 
 A controller-only reboot does not guarantee the garland itself reset its
 brightness, so relative brightness commands can produce a different final
@@ -79,14 +87,18 @@ atomically renames using LittleFS without deleting the previous record first.
 A missing, unavailable or corrupt file never causes IR execution. A leftover
 temporary file is not treated as committed.
 
-The state machine runs once after boot. It schedules with millis() and
-sends one IR step per main loop; the next wait starts at the end of the
-previous transmission. Wi-Fi and HTTP still run during the waits; MQTT
-connection/command processing is deferred until restore completes to prevent
-TLS blocking or incoming IR interleaving. HTTP IR commands and restore
-settings writes receive 409 while restoration is pending/running. HTTP is
-synchronous as before, so slow local HTTP requests can extend a wait. No
-network connection is a prerequisite for the boot plan.
+The state machine runs once in setup(), before network startup. Firmware
+relies on Arduino ESP8266 core 3.x default Wi-Fi-off-at-boot behavior (do
+not enable legacy Wi-Fi auto-start), and does not change the radio mode
+before normal WiFiService startup. It mounts LittleFS, loads the plan,
+then services the restore state machine with a
+1 ms yielding delay between calls. Each step wait starts at the end of the
+previous transmission. Only after restoration finishes are Wi-Fi, HTTP,
+NTP and MQTT started. If the plan is missing, invalid or disabled, startup
+continues without the restore delay. The configured delay is unchanged.
+The local web interface is unavailable during restore (up to 30 seconds
+boot wait + 8 seconds total step waits + IR transmission time).
+No network connection is a prerequisite for the boot plan.
 
 Local HTTP routes (existing Basic authentication, POST also requires
 X-Settings-Request: 1 and application/json):
@@ -106,8 +118,11 @@ Example request body:
 ```sh
 g++ -std=c++11 -Wall -Wextra -Werror -Itools/restore_test/stubs -Iinclude tools/restore_test/test_restore.cpp src/services/restore_service.cpp -o /tmp/ir-restore-test
 /tmp/ir-restore-test
+
+g++ -std=c++11 -Wall -Wextra -Werror -Itools/restore_test/boot_stubs -Itools/restore_test/stubs -Iinclude tools/restore_test/test_boot_order.cpp src/main.cpp src/services/restore_service.cpp -o /tmp/ir-boot-test
+/tmp/ir-boot-test
 ```
 
-These exercise the real restore service with simulated clock, flash and IR.
+These exercise the real restore service and firmware setup order with simulated clock, flash, IR and network services.
 They do not test physical hardware, LittleFS power-failure behavior or the
 ESP8266 network stack. PlatformIO build and board tests remain required.

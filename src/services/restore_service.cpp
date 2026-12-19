@@ -164,3 +164,41 @@ bool RestoreService::save(const RestorePlan& plan) {
     Serial.println("RESTORE plan saved; applies on next boot");
     return true;
 }
+
+// Compact MQTT encoding: each step is 8 hex code digits + 4 hex delay
+// digits. At most 96 characters, no nested JSON or extra MQTT buffer needed.
+bool RestoreService::decodeSteps(const char* encoded, size_t length, RestorePlan& plan) {
+    if (!encoded || !length || length % 12 || length > RESTORE_MAX_STEPS * 12) return false;
+    RestorePlan candidate;
+    candidate.count = static_cast<uint8_t>(length / 12);
+    candidate.enabled = true;
+    for (uint8_t i = 0; i < candidate.count; ++i) {
+        uint32_t code = 0;
+        uint16_t delay = 0;
+        for (uint8_t j = 0; j < 12; ++j) {
+            const char ch = encoded[i * 12 + j];
+            uint8_t digit;
+            if (ch >= '0' && ch <= '9') digit = ch - '0';
+            else if (ch >= 'A' && ch <= 'F') digit = ch - 'A' + 10;
+            else if (ch >= 'a' && ch <= 'f') digit = ch - 'a' + 10;
+            else return false;
+            if (j < 8) code = (code << 4) | digit;
+            else delay = static_cast<uint16_t>((delay << 4) | digit);
+        }
+        candidate.steps[i].code = code;
+        candidate.steps[i].delay_ms = delay;
+    }
+    if (!valid(candidate)) return false;
+    plan = candidate;
+    return true;
+}
+
+bool RestoreService::saveSteps(const RestorePlan& steps) {
+    RestorePlan next = steps;
+    // Only the local setting controls whether restore actually runs and the
+    // boot wait. Cloud sync can populate a disabled plan, never enable it.
+    next.enabled = plan_.enabled;
+    next.boot_delay_ms = plan_.boot_delay_ms;
+    if (!next.count) return false;
+    return save(next);
+}
