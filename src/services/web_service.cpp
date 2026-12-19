@@ -2,6 +2,7 @@
 #include "web_assets.generated.h"
 #include <ArduinoJson.h>
 #include "settings_page.h"
+#include "restore_page.h"
 #if __has_include("settings_auth.h")
 #include "settings_auth.h"
 #else
@@ -29,6 +30,12 @@ void WebService::begin() {
         if (!authorizeSettings()) return;
         server_.send_P(200, "text/html", SETTINGS_PAGE);
     });
+    server_.on("/settings/restore", HTTP_GET, [this]() {
+        if (!authorizeSettings()) return;
+        server_.send_P(200, "text/html; charset=utf-8", RESTORE_PAGE);
+    });
+    server_.on("/api/settings/restore", HTTP_GET, [this]() { getRestoreSettings(); });
+    server_.on("/api/settings/restore", HTTP_POST, [this]() { saveRestoreSettings(); });
     server_.on("/api/settings/mqtt", HTTP_GET, [this]() { getSettings(); });
     server_.on("/api/settings/mqtt", HTTP_POST, [this]() { saveSettings(); });
     server_.on("/api/mqtt/status", HTTP_GET, [this]() { getMqttStatus(); });
@@ -47,6 +54,10 @@ void WebService::begin() {
 }
 
 void WebService::handleSendCommand() {
+    if (restore_.busy()) {
+        server_.send(409, "application/json", "{\"error\":\"boot_restore_busy\"}");
+        return;
+    }
     if (ir_.sendCommand(server_.uri().substring(10))) {
         server_.send(200, "application/json", "{\"success\":true}");
     } else {
@@ -136,4 +147,95 @@ void WebService::getMqttStatus() {
         return;
     }
     server_.send(200, "application/json", payload);
+}
+
+namespace {
+bool parseRestoreCode(JsonVariantConst value, uint32_t& result) {
+    JsonString str = value.as<JsonString>();
+    if (str.isNull() || !str.size() || str.size() > 8 ||
+        strlen(str.c_str()) != str.size()) return false;
+    result = 0;
+    for (size_t i = 0; i < str.size(); ++i) {
+        const char ch = str.c_str()[i];
+        uint8_t digit;
+        if (ch >= '0' && ch <= '9') digit = ch - '0';
+        else if (ch >= 'a' && ch <= 'f') digit = ch - 'a' + 10;
+        else if (ch >= 'A' && ch <= 'F') digit = ch - 'A' + 10;
+        else return false;
+        result = (result << 4) | digit;
+    }
+    return true;
+}
+}
+
+void WebService::getRestoreSettings() {
+    if (!authorizeSettings()) return;
+    const auto& plan = restore_.plan();
+    JsonDocument doc;
+    doc["enabled"] = plan.enabled;
+    doc["boot_delay_ms"] = plan.boot_delay_ms;
+    doc["storage_ready"] = restore_.storageReady();
+    doc["file_status"] = restore_.fileStatus();
+    doc["boot_status"] = restore_.bootStatus();
+    doc["busy"] = restore_.busy();
+    doc["steps_sent"] = restore_.sent();
+    doc["boot_steps"] = restore_.bootCount();
+    JsonArray steps = doc["steps"].to<JsonArray>();
+    for (uint8_t i = 0; i < plan.count; ++i) {
+        JsonObject step = steps.add<JsonObject>();
+        char code[9];
+        snprintf(code, sizeof(code), "%08lX", static_cast<unsigned long>(plan.steps[i].code));
+        step["code"] = String(code);
+        step["delay_ms"] = plan.steps[i].delay_ms;
+    }
+    String result;
+    if (doc.overflowed() || !serializeJson(doc, result)) {
+        server_.send(503, "text/plain", "Insufficient memory"); return;
+    }
+    server_.send(200, "application/json", result);
+}
+
+void WebService::saveRestoreSettings() {
+    if (!authorizeSettings()) return;
+    if (server_.header("X-Settings-Request") != "1" ||
+        !server_.header("Content-Type").startsWith("application/json")) {
+        server_.send(403, "text/plain", "Invalid request headers"); return;
+    }
+    if (restore_.busy()) {
+        server_.send(409, "text/plain", "Boot restore busy"); return;
+    }
+    if (!restore_.storageReady()) {
+        server_.send(503, "text/plain", "Storage unavailable"); return;
+    }
+    if (!server_.hasArg("plain") || server_.arg("plain").length() > 1024) {
+        server_.send(400, "text/plain", "Invalid request size"); return;
+    }
+    JsonDocument doc;
+    auto error = deserializeJson(doc, server_.arg("plain"), DeserializationOption::NestingLimit(4));
+    JsonObjectConst root = doc.as<JsonObjectConst>();
+    JsonArrayConst steps = root["steps"].as<JsonArrayConst>();
+    if (error || root.isNull() || root.size() != 3 || !root["enabled"].is<bool>() ||
+        !root["boot_delay_ms"].is<uint16_t>() || steps.isNull() || steps.size() > RESTORE_MAX_STEPS) {
+        server_.send(400, "text/plain", "Invalid boot plan"); return;
+    }
+    RestorePlan plan;
+    plan.enabled = root["enabled"].as<bool>();
+    plan.boot_delay_ms = root["boot_delay_ms"].as<uint16_t>();
+    for (JsonVariantConst entry : steps) {
+        JsonObjectConst step = entry.as<JsonObjectConst>();
+        RestoreStep& dst = plan.steps[plan.count];
+        if (step.isNull() || step.size() != 2 || !parseRestoreCode(step["code"], dst.code) ||
+            !step["delay_ms"].is<uint16_t>()) {
+            server_.send(400, "text/plain", "Invalid boot step"); return;
+        }
+        dst.delay_ms = step["delay_ms"].as<uint16_t>();
+        ++plan.count;
+    }
+    if (!RestoreService::valid(plan)) {
+        server_.send(400, "text/plain", "Invalid delay or step count"); return;
+    }
+    if (!restore_.save(plan)) {
+        server_.send(503, "text/plain", "Boot plan storage error"); return;
+    }
+    server_.send(200, "application/json", "{\"success\":true}");
 }

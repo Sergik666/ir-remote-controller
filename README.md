@@ -180,3 +180,9 @@ NEC only, 32 bits, 1–8 hexadecimal digits without a prefix. Responses are publ
 `rejected` counts command FIFO overflow, `error_replies` counts successful queue_full publications, `error_lost` counts rejection replies discarded or failed locally, and `error_depth` is the current rejection FIFO depth. A failed QoS 1 publish can have reached the broker; counters do not prove end-to-end delivery. Both queues are cleared on disconnect. A queue_full reply means that arrival was not admitted; it does not establish whether another arrival with the same ID executed.
 
 Run `python tools/mqtt_test/mqtt_test.py --mode overflow --count 16 --report overflow16-report.json` (or count 32). The test requires successful pings, at least one executed IR command and one explicit rejection, and no missing or unexpected responses. If no overflow occurs, the test exits nonzero. Normal burst mode still requires all IR commands to succeed.
+
+## Restore on boot (19.1)
+
+Experimental local boot plan, independent of Wi-Fi and MQTT. Disabled by
+default; manual configuration only until server synchronization is added.
+See [Restore on boot](docs/restore-on-boot.md).

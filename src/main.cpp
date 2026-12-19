@@ -6,6 +6,7 @@
 #include "services/web_service.h"
 #include "services/config_service.h"
 #include "services/mqtt_service.h"
+#include "services/restore_service.h"
 
 constexpr uint16_t IR_SEND_PIN = 12;
 #ifndef HEAP_DIAGNOSTICS_INTERVAL_MS
@@ -17,7 +18,8 @@ IRService irService(IR_SEND_PIN);
 WiFiService wifiService;
 ConfigService configService;
 MqttService mqttService(configService, irService);
-WebService webService(irService, configService, mqttService);
+RestoreService restoreService(irService);
+WebService webService(irService, configService, mqttService, restoreService);
 
 static void logNetworkHeap() {
     static unsigned long last = 0;
@@ -40,6 +42,7 @@ void setup() {
     Serial.begin(115200);
     irService.begin();
     bool fsReady = configService.begin();
+    restoreService.begin(fsReady);
     wifiService.begin();
     webService.begin();
     mqttService.begin();
@@ -47,6 +50,7 @@ void setup() {
 }
 
 void loop() {
+    restoreService.loop();
     IR_PERF_START(wifiStarted);
     wifiService.loop();
     PERF_REPORT(wifiStarted, "wifi", true);
@@ -54,7 +58,8 @@ void loop() {
     webService.loop();
     PERF_REPORT(httpStarted, "http", true);
     IR_PERF_START(mqttStarted);
-    mqttService.loop();
+    // Prevent network/TLS stalls or incoming IR from interrupting boot restore.
+    if (!restoreService.busy()) mqttService.loop();
     PERF_REPORT(mqttStarted, "mqtt", true);
     logNetworkHeap();
 }
