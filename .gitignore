@@ -9,3 +9,5 @@ include/secrets.h
 include/wifi_config.h
 
 include/settings_auth.h
+
+include/ota_config.h

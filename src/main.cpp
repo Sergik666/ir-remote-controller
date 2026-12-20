@@ -7,6 +7,7 @@
 #include "services/config_service.h"
 #include "services/mqtt_service.h"
 #include "services/restore_service.h"
+#include "services/ota_service.h"
 
 constexpr uint16_t IR_SEND_PIN = 12;
 #ifndef HEAP_DIAGNOSTICS_INTERVAL_MS
@@ -19,7 +20,8 @@ WiFiService wifiService;
 ConfigService configService;
 RestoreService restoreService(irService);
 MqttService mqttService(configService, irService, restoreService);
-WebService webService(irService, configService, mqttService, restoreService);
+OtaService otaService(mqttService);
+WebService webService(irService, configService, mqttService, restoreService, otaService);
 
 static void logNetworkHeap() {
     static unsigned long last = 0;
@@ -60,6 +62,7 @@ void setup() {
     wifiService.begin();
     webService.begin();
     mqttService.begin();
+    otaService.begin();
     Serial.printf("Config storage: %s; MQTT: %s\n", fsReady ? "ready" : "unavailable", configService.mqtt().enabled ? "enabled" : "disabled");
 }
 
@@ -70,6 +73,7 @@ void loop() {
     IR_PERF_START(httpStarted);
     webService.loop();
     PERF_REPORT(httpStarted, "http", true);
+    otaService.loop();
     IR_PERF_START(mqttStarted);
     mqttService.loop();
     PERF_REPORT(mqttStarted, "mqtt", true);

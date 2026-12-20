@@ -3,6 +3,8 @@
 #include <ArduinoJson.h>
 #include "settings_page.h"
 #include "restore_page.h"
+#include "ota_page.h"
+#include "firmware_version.h"
 #if __has_include("settings_auth.h")
 #include "settings_auth.h"
 #else
@@ -34,6 +36,13 @@ void WebService::begin() {
         if (!authorizeSettings()) return;
         server_.send_P(200, "text/html; charset=utf-8", RESTORE_PAGE);
     });
+    server_.on("/settings/ota", HTTP_GET, [this]() {
+        if (!authorizeSettings()) return;
+        server_.send_P(200, "text/html; charset=utf-8", OTA_PAGE);
+    });
+    server_.on("/api/settings/ota", HTTP_GET, [this]() { getOtaStatus(); });
+    server_.on("/api/settings/ota/arm", HTTP_POST, [this]() { changeOtaWindow(true); });
+    server_.on("/api/settings/ota/cancel", HTTP_POST, [this]() { changeOtaWindow(false); });
     server_.on("/api/settings/restore", HTTP_GET, [this]() { getRestoreSettings(); });
     server_.on("/api/settings/restore", HTTP_POST, [this]() { saveRestoreSettings(); });
     server_.on("/api/settings/mqtt", HTTP_GET, [this]() { getSettings(); });
@@ -54,6 +63,7 @@ void WebService::begin() {
 }
 
 void WebService::handleSendCommand() {
+    if (rejectOtaBusy()) return;
     if (restore_.busy()) {
         server_.send(409, "application/json", "{\"error\":\"boot_restore_busy\"}");
         return;
@@ -99,7 +109,7 @@ void WebService::getSettings() {
 }
 
 void WebService::saveSettings() {
-    if (!authorizeSettings()) return;
+    if (!authorizeSettings() || rejectOtaBusy()) return;
     if (server_.header("X-Settings-Request") != "1" || !server_.header("Content-Type").startsWith("application/json")) {
         server_.send(403, "text/plain", "Invalid request headers"); return;
     }
@@ -196,7 +206,7 @@ void WebService::getRestoreSettings() {
 }
 
 void WebService::saveRestoreSettings() {
-    if (!authorizeSettings()) return;
+    if (!authorizeSettings() || rejectOtaBusy()) return;
     if (server_.header("X-Settings-Request") != "1" ||
         !server_.header("Content-Type").startsWith("application/json")) {
         server_.send(403, "text/plain", "Invalid request headers"); return;
@@ -238,4 +248,39 @@ void WebService::saveRestoreSettings() {
         server_.send(503, "text/plain", "Boot plan storage error"); return;
     }
     server_.send(200, "application/json", "{\"success\":true}");
+}
+
+bool WebService::rejectOtaBusy() {
+    if (!ota_.active()) return false;
+    server_.send(409, "application/json", "{\"error\":\"ota_busy\"}");
+    return true;
+}
+void WebService::getOtaStatus() {
+    if (!authorizeSettings()) return;
+    char payload[512];
+    const int n = snprintf(payload, sizeof(payload),
+        "{\"firmware\":\"%s\",\"flash_real\":%u,\"flash_configured\":%u,"
+        "\"sketch_size\":%u,\"ota_free\":%u,\"free_heap\":%u,\"max_block\":%u,"
+        "\"configured\":%s,\"flash_ready\":%s,\"active\":%s,\"state\":\"%s\",\"remaining_s\":%u}",
+        FIRMWARE_VERSION, ESP.getFlashChipRealSize(), ESP.getFlashChipSize(), ESP.getSketchSize(),
+        ESP.getFreeSketchSpace(), ESP.getFreeHeap(), ESP.getMaxFreeBlockSize(),
+        ota_.configured() ? "true" : "false", ota_.flashReady() ? "true" : "false",
+        ota_.active() ? "true" : "false", ota_.state(), ota_.remainingSeconds());
+    if (n < 0 || static_cast<size_t>(n) >= sizeof(payload)) {
+        server_.send(500, "text/plain", "Status overflow"); return;
+    }
+    server_.send(200, "application/json", payload);
+}
+void WebService::changeOtaWindow(bool arm) {
+    if (!authorizeSettings()) return;
+    if (server_.header("X-Settings-Request") != "1" ||
+        !server_.header("Content-Type").startsWith("application/json")) {
+        server_.send(403, "text/plain", "Invalid request headers"); return;
+    }
+    if (arm) {
+        if (restore_.busy() || !ota_.requestArm()) {
+            server_.send(409, "text/plain", "Cannot open OTA: check password, flash, Wi-Fi and pending commands"); return;
+        }
+    } else ota_.requestCancel();
+    server_.send(202, "application/json", "{\"success\":true}");
 }

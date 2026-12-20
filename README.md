@@ -155,7 +155,7 @@ To run an example, temporarily copy its `main.cpp` into `src/main.cpp` (back up 
 
 ## Scope and security
 
-This repository is the finished garland-specific prototype. Universal remote learning, persistent user-defined commands and Wi-Fi provisioning are outside its current scope. HTTP has no authentication or encryption; use only on a trusted local network and do not forward its port to the internet.
+This repository is the finished garland-specific prototype. Universal remote learning, persistent user-defined commands and Wi-Fi provisioning are outside its current scope. Local settings require authentication, but HTTP is not encrypted and ordinary local IR endpoints are not authenticated. Use only on a trusted local network and do not forward its ports to the internet.
 
 ## References
 
@@ -189,3 +189,11 @@ changing the enable flag. Server 20.0 manages restore settings on firmware
 1.3.0 or newer. At boot the saved plan finishes before
 Wi-Fi, HTTP and MQTT start.
 See [Restore on boot](docs/restore-on-boot.md).
+
+## Local firmware update (21.1)
+
+Firmware 1.4.0 adds flash diagnostics and an authenticated, time-limited local
+ArduinoOTA window. MQTT/TLS is suspended during the window and reconnects
+after cancel, timeout or failure. Configure a separate OTA password before
+the first USB upload. Normal USB uploads still use the d1 environment.
+See [Local OTA guide](docs/ota.md) for setup and testing.

@@ -4,10 +4,11 @@
 #include "services/config_service.h"
 #include "services/mqtt_service.h"
 #include "services/restore_service.h"
+#include "services/ota_service.h"
 
 class WebService {
 public:
-    explicit WebService(IRService& ir, ConfigService& config, MqttService& mqtt, RestoreService& restore) : ir_(ir), config_(config), mqtt_(mqtt), restore_(restore), server_(80) {}
+    explicit WebService(IRService& ir, ConfigService& config, MqttService& mqtt, RestoreService& restore, OtaService& ota) : ir_(ir), config_(config), mqtt_(mqtt), restore_(restore), ota_(ota), server_(80) {}
     void begin();
     void loop();
 private:
@@ -15,7 +16,11 @@ private:
     ConfigService& config_;
     MqttService& mqtt_;
     RestoreService& restore_;
+    OtaService& ota_;
     ESP8266WebServer server_;
+    void getOtaStatus();
+    void changeOtaWindow(bool arm);
+    bool rejectOtaBusy();
     void getMqttStatus();
     bool authorizeSettings();
     void getSettings();

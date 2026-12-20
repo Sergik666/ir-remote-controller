@@ -1,5 +1,6 @@
 #include "services/mqtt_service.h"
 #include "mqtt_root_ca.h"
+#include "firmware_version.h"
 #include <time.h>
 #include <ArduinoJson.h>
 #include "perf_diagnostics.h"
@@ -64,7 +65,7 @@ bool MqttService::publishOnline() {
     JsonDocument doc;
     doc["hardware"] = "Wemos D1 R1";
     doc["platform"] = "ESP8266";
-    doc["firmware_version"] = "1.3.0";
+    doc["firmware_version"] = FIRMWARE_VERSION;
     doc["ip_address"] = WiFi.localIP().toString();
     doc["wifi_rssi"] = WiFi.RSSI();
     doc["free_heap"] = ESP.getFreeHeap();
@@ -367,6 +368,7 @@ void MqttService::scheduleRetry() {
 }
 
 const char* MqttService::status() {
+    if (pausedForOta_) return "paused_ota";
     const auto& c = config_.mqtt();
     if (!c.enabled || !c.tls) return "disabled";
     if (WiFi.status() != WL_CONNECTED) return "waiting_wifi";
@@ -376,7 +378,26 @@ const char* MqttService::status() {
     return attempted_ ? "reconnecting" : "connecting";
 }
 
+bool MqttService::pauseForOta() {
+    if (!canPauseForOta()) return false;
+    if (pausedForOta_) return true;
+    pausedForOta_ = true;
+    if (configured_) disconnect(true);
+    Serial.println("MQTT paused for OTA");
+    return true;
+}
+
+void MqttService::resumeAfterOta() {
+    if (!pausedForOta_) return;
+    pausedForOta_ = false;
+    attempted_ = false;
+    retryMs_ = 5000;
+    nextAttempt_ = millis();
+    Serial.println("MQTT resumed after OTA");
+}
+
 void MqttService::loop() {
+    if (pausedForOta_) return;
     const auto& c = config_.mqtt();
     if (configChanged(c)) {
         if (configured_) disconnect(true);

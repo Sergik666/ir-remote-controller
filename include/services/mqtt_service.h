@@ -13,6 +13,9 @@ public:
     void begin();
     void loop();
     const char* status();
+    bool canPauseForOta() const { return count_ == 0 && errorCount_ == 0 && !restorePending_; }
+    bool pauseForOta();
+    void resumeAfterOta();
     bool isConnected() { return mqtt_.connected(); }
 private:
     ConfigService& config_;
@@ -23,6 +26,7 @@ private:
     MqttConfig active_;
     BearSSL::WiFiClientSecure transport_;
     MQTTClient mqtt_{512};
+    bool pausedForOta_ = false;
     bool configured_ = false;
     bool attempted_ = false;
     bool ntpStarted_ = false;
