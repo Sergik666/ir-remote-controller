@@ -28,5 +28,23 @@ int main(){
     assert(ota.requestArm());ota.loop();ArduinoOTA.tick=[](){ArduinoOTA.cmd=U_FLASH;Update.running=true;ArduinoOTA.start();ArduinoOTA.error(OTA_RECEIVE_ERROR);};
     ota.loop();assert(!ota.active()&&!mqtt.paused&&!Update.running);
     assert(mqtt.pauses==mqtt.resumes && ArduinoOTA.begins==ArduinoOTA.ends);
+    uint8_t image[4096]={0xe9};
+    // Reference CRC32 of E9 + 4095 zero bytes (Python zlib).
+    constexpr uint32_t crc=0x1206fbf1;
+    auto armWeb=[&](){assert(ota.requestArm(true));ota.loop();assert(mqtt.paused&&!ArduinoOTA.listening);};
+    armWeb();assert(ota.webStart(sizeof(image),crc));assert(ota.webWrite(image,sizeof(image)));
+    assert(Update.received==sizeof(image)-1);assert(ota.webEnd());ota.webAbort("invalid_image");ota.loop();
+    assert(!ota.active()&&!mqtt.paused&&Update.installed==0);
+    armWeb();assert(ota.webStart(sizeof(image),crc));assert(ota.webWrite(image,100));ota.loop();
+    assert(!ota.active()&&Update.installed==0);
+    armWeb();assert(ota.webStart(sizeof(image),crc+1));assert(ota.webWrite(image,sizeof(image)));assert(!ota.webEnd());ota.loop();
+    assert(!ota.active()&&Update.installed==0);
+    armWeb();assert(ota.webStart(sizeof(image),crc));assert(ota.webWrite(image,sizeof(image)));assert(ota.webEnd());
+    assert(!ota.webStart(sizeof(image),crc));ota.loop();assert(Update.installed==0);
+    armWeb();assert(!ota.webStart(ESP.freeSketch+1,crc));ota.loop();assert(Update.installed==0);
+    armWeb();assert(ota.webStart(sizeof(image),crc));assert(ota.webWrite(image,100));
+    assert(ota.webWrite(image+100,sizeof(image)-100));assert(ota.webEnd());assert(ota.webCommit());
+    assert(Update.installed==1&&mqtt.paused&&ESP.restarts==0);ota.loop();clockMs+=1000;ota.loop();assert(ESP.restarts==1);
+    std::cout<<"Browser OTA tests passed.\n";
     std::cout<<"OTA lifecycle tests passed: gate, cancel, timeout, Wi-Fi loss, low heap, invalid password, filesystem rejection, receive failure.\n";
 }

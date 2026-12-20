@@ -19,7 +19,10 @@ private:
     OtaService& ota_;
     ESP8266WebServer server_;
     void getOtaStatus();
-    void changeOtaWindow(bool arm);
+    void changeOtaWindow(bool arm, bool web = false);
+    void handleWebUpload();
+    void finishWebUpload();
+    bool webUploadAllowed();
     bool rejectOtaBusy();
     void getMqttStatus();
     bool authorizeSettings();

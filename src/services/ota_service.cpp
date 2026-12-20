@@ -25,7 +25,7 @@ void OtaService::begin() {
     logFlash();
     if (!configured()) {
         state_ = "password_not_configured";
-        Serial.println("OTA disabled: configure ota_config.h");
+        Serial.println("ArduinoOTA disabled: configure ota_config.h; browser OTA available");
         return;
     }
     ArduinoOTA.setPort(8266);
@@ -68,17 +68,19 @@ void OtaService::begin() {
     });
     Serial.println("OTA ready; listener closed");
 }
-bool OtaService::requestArm() {
-    if (active() || !configured() || !flashReady() || WiFi.status() != WL_CONNECTED ||
+bool OtaService::requestArm(bool web) {
+    if (active() || (!web && !configured()) || !flashReady() || WiFi.status() != WL_CONNECTED ||
         !mqtt_.canPauseForOta()) return false;
+    webMode_ = web;
     pending_ = true;
     state_ = "preparing";
     return true;
 }
 void OtaService::requestCancel() {
-    if (active()) cancel_ = true;
+    if (active() && !rebootPending_) cancel_ = true;
 }
 unsigned OtaService::remainingSeconds() const {
+    if (webStarted_ || rebootPending_) return 0;
     if (pending_) return WINDOW_MS / 1000UL;
     if (!listening_) return 0;
     const unsigned long elapsed = millis() - opened_;
@@ -86,16 +88,24 @@ unsigned OtaService::remainingSeconds() const {
 }
 void OtaService::close(const char* reason) {
     if (listening_) {
-        ArduinoOTA.end();
+        if (!webMode_) ArduinoOTA.end();
         if (Update.isRunning()) Update.end(false);
         mqtt_.resumeAfterOta();
     }
     listening_ = pending_ = cancel_ = failed_ = false;
+    webMode_ = webStarted_ = webEnded_ = rebootPending_ = false;
     state_ = reason;
     Serial.printf("OTA closed: %s\n", reason);
 }
 void OtaService::loop() {
     if (!active()) return;
+    if (rebootPending_) {
+        if (millis() - rebootAt_ >= 1000UL) ESP.restart();
+        return;
+    }
+    // ESP8266WebServer handles each multipart request synchronously.
+    // No final handler after a begun transfer means the request was interrupted.
+    if (webMode_ && webStarted_ && !failed_) webAbort("upload_interrupted");
     if (cancel_) { close("cancelled"); return; }
     if (WiFi.status() != WL_CONNECTED) { close("wifi_lost"); return; }
     if (pending_) {
@@ -111,15 +121,83 @@ void OtaService::loop() {
             return;
         }
         failed_ = false;
-        ArduinoOTA.begin(false); // explicit IP, no mDNS on the low-flash lwIP build
+        if (!webMode_) ArduinoOTA.begin(false); // explicit IP, no mDNS on the low-flash lwIP build
         listening_ = true;
         opened_ = millis();
-        state_ = "waiting_upload";
-        Serial.printf("OTA open: port=8266 window=180s heap=%u max_block=%u\n",
+        state_ = webMode_ ? "waiting_web_upload" : "waiting_upload";
+        Serial.printf("OTA open: mode=%s window=180s heap=%u max_block=%u\n",
+            webMode_ ? "web" : "arduino",
             ESP.getFreeHeap(), ESP.getMaxFreeBlockSize());
     }
     if (failed_) { close(state_); return; }
     if (!remainingSeconds()) { close("expired"); return; }
-    ArduinoOTA.handle();
+    if (!webMode_) ArduinoOTA.handle();
     if (failed_) close(state_);
+}
+
+void OtaService::webAbort(const char* reason) {
+    if (!webMode_ || !active() || rebootPending_) return;
+    if (Update.isRunning()) Update.end(false); // final byte is withheld until commit
+    failed_ = true;
+    state_ = reason;
+    Serial.printf("WEB OTA rejected: %s\n", reason);
+}
+
+bool OtaService::webStart(size_t size, uint32_t crc) {
+    if (!webMode_ || !listening_ || failed_ || cancel_ || rebootPending_) return false;
+    if (webStarted_ || !remainingSeconds() || WiFi.status() != WL_CONNECTED ||
+        size < 4096 || size > ESP.getFreeSketchSpace() || !flashReady()) {
+        webAbort("invalid_image"); return false;
+    }
+    if (!Update.begin(size, U_FLASH)) { webAbort("upload_error"); return false; }
+    webStarted_ = true;
+    expected_ = size;
+    received_ = 0;
+    expectedCrc_ = crc;
+    crc_ = 0xffffffffUL;
+    transferStarted_ = millis();
+    state_ = "uploading";
+    Serial.printf("WEB OTA started: %u bytes\n", static_cast<unsigned>(size));
+    return true;
+}
+
+bool OtaService::webWrite(uint8_t* data, size_t size) {
+    if (!webMode_ || !webStarted_ || failed_ || rebootPending_) return false;
+    if (webEnded_ || millis() - transferStarted_ > 300000UL ||
+        size > expected_ - received_ || (received_ == 0 && size && data[0] != 0xe9)) {
+        webAbort("invalid_image"); return false;
+    }
+    if (!size) return true;
+    for (size_t i = 0; i < size; ++i) {
+        crc_ ^= data[i];
+        for (unsigned bit = 0; bit < 8; ++bit)
+            crc_ = (crc_ >> 1) ^ (0xedb88320UL & (0UL - (crc_ & 1)));
+    }
+    received_ += size;
+    // A malformed request must never install already-received bytes.
+    // Keep the staging image incomplete until the final HTTP handler.
+    if (received_ == expected_) tail_ = data[--size];
+    if (size && Update.write(data, size) != size) { webAbort("upload_error"); return false; }
+    return true;
+}
+
+bool OtaService::webEnd() {
+    if (!webMode_ || !webStarted_ || failed_ || rebootPending_) return false;
+    if (webEnded_ || received_ != expected_ || (crc_ ^ 0xffffffffUL) != expectedCrc_) {
+        webAbort("invalid_image"); return false;
+    }
+    webEnded_ = true;
+    return true;
+}
+
+bool OtaService::webCommit() {
+    if (!webMode_ || !webStarted_ || !webEnded_ || failed_ || rebootPending_) return false;
+    if (Update.write(&tail_, 1) != 1 || !Update.end(false)) {
+        webAbort("upload_error"); return false;
+    }
+    state_ = "complete";
+    rebootPending_ = true;
+    rebootAt_ = millis();
+    Serial.println("WEB OTA verified; rebooting");
+    return true;
 }

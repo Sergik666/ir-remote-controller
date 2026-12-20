@@ -1,2 +1,2 @@
 #pragma once
-constexpr char FIRMWARE_VERSION[] = "1.4.1";
+constexpr char FIRMWARE_VERSION[] = "1.5.1";

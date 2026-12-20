@@ -1,6 +1,7 @@
 #include "services/web_service.h"
 #include "web_assets.generated.h"
 #include <ArduinoJson.h>
+#include <cstring>
 #include "settings_page.h"
 #include "restore_page.h"
 #include "ota_page.h"
@@ -27,7 +28,7 @@ void WebService::begin() {
     server_.on("/favicon.ico", HTTP_GET, [this]() {
         server_.send(204, "text/plain", "");
     });
-    server_.collectHeaders("Content-Type", "X-Settings-Request");
+    server_.collectHeaders("Content-Type", "X-Settings-Request", "X-Firmware-Size", "X-Firmware-CRC32");
     server_.on("/settings", HTTP_GET, [this]() {
         if (!authorizeSettings()) return;
         server_.send_P(200, "text/html", SETTINGS_PAGE);
@@ -42,6 +43,9 @@ void WebService::begin() {
     });
     server_.on("/api/settings/ota", HTTP_GET, [this]() { getOtaStatus(); });
     server_.on("/api/settings/ota/arm", HTTP_POST, [this]() { changeOtaWindow(true); });
+    server_.on("/api/settings/ota/web/arm", HTTP_POST, [this]() { changeOtaWindow(true, true); });
+    server_.on("/api/settings/ota/web/upload", HTTP_POST, [this]() { finishWebUpload(); },
+        [this]() { handleWebUpload(); });
     server_.on("/api/settings/ota/cancel", HTTP_POST, [this]() { changeOtaWindow(false); });
     server_.on("/api/settings/restore", HTTP_GET, [this]() { getRestoreSettings(); });
     server_.on("/api/settings/restore", HTTP_POST, [this]() { saveRestoreSettings(); });
@@ -271,16 +275,77 @@ void WebService::getOtaStatus() {
     }
     server_.send(200, "application/json", payload);
 }
-void WebService::changeOtaWindow(bool arm) {
+void WebService::changeOtaWindow(bool arm, bool web) {
     if (!authorizeSettings()) return;
     if (server_.header("X-Settings-Request") != "1" ||
         !server_.header("Content-Type").startsWith("application/json")) {
         server_.send(403, "text/plain", "Invalid request headers"); return;
     }
     if (arm) {
-        if (restore_.busy() || !ota_.requestArm()) {
+        if (restore_.busy() || !ota_.requestArm(web)) {
             server_.send(409, "text/plain", "Cannot open OTA: check password, flash, Wi-Fi and pending commands"); return;
         }
     } else ota_.requestCancel();
     server_.send(202, "application/json", "{\"success\":true}");
+}
+
+bool WebService::webUploadAllowed() {
+    return strlen(SETTINGS_PASSWORD) >= 16 &&
+        strcmp(SETTINGS_PASSWORD, "CHANGE_ME_BEFORE_BUILD") != 0 &&
+        server_.authenticate("admin", SETTINGS_PASSWORD) &&
+        server_.header("X-Settings-Request") == "1" &&
+        server_.header("Content-Type").startsWith("multipart/form-data");
+}
+
+static bool parseUploadNumber(const String& value, unsigned base, uint32_t& out) {
+    if (!value.length() || (base == 16 && value.length() != 8) ||
+        (base == 10 && value.length() > 10)) return false;
+    out = 0;
+    for (unsigned i = 0; i < value.length(); ++i) {
+        const char c = value[i];
+        unsigned d;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+        else return false;
+        if (d >= base || out > (0xffffffffUL - d) / base) return false;
+        out = out * base + d;
+    }
+    return true;
+}
+
+void WebService::handleWebUpload() {
+    // Upload callbacks run before the POST completion handler: authenticate here too.
+    if (!webUploadAllowed() || !ota_.webMode()) return;
+    HTTPUpload& upload = server_.upload();
+    switch (upload.status) {
+    case UPLOAD_FILE_START: {
+        uint32_t size, crc;
+        if (upload.name != "firmware" || !upload.filename.endsWith(".bin") ||
+            !parseUploadNumber(server_.header("X-Firmware-Size"), 10, size) ||
+            !parseUploadNumber(server_.header("X-Firmware-CRC32"), 16, crc)) {
+            ota_.webAbort("invalid_image"); return;
+        }
+        if (!ota_.webStart(size, crc)) ota_.webAbort("invalid_image");
+        break;
+    }
+    case UPLOAD_FILE_WRITE:
+        ota_.webWrite(upload.buf, upload.currentSize); break;
+    case UPLOAD_FILE_END:
+        ota_.webEnd(); break;
+    case UPLOAD_FILE_ABORTED:
+        ota_.webAbort("upload_interrupted"); break;
+    }
+}
+
+void WebService::finishWebUpload() {
+    if (!authorizeSettings()) return;
+    if (!webUploadAllowed()) {
+        server_.send(403, "text/plain", "Invalid upload headers"); return;
+    }
+    if (!ota_.webCommit()) {
+        ota_.webAbort("invalid_image");
+        server_.send(400, "text/plain", "Firmware rejected; refresh status before retrying"); return;
+    }
+    server_.send(200, "application/json", "{\"success\":true}");
 }

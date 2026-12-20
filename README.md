@@ -190,10 +190,11 @@ changing the enable flag. Server 20.0 manages restore settings on firmware
 Wi-Fi, HTTP and MQTT start.
 See [Restore on boot](docs/restore-on-boot.md).
 
-## Local firmware update (21.1)
+## Local firmware update (21.1–21.2)
 
 Firmware 1.4.0 adds flash diagnostics and an authenticated, time-limited local
 ArduinoOTA window. MQTT/TLS is suspended during the window and reconnects
 after cancel, timeout or failure. Configure a separate OTA password before
 the first USB upload. Normal USB uploads still use the d1 environment.
+Firmware 1.5.0 also supports uploading a firmware BIN from the authenticated local web page, with CRC32 and size validation, without the PlatformIO callback port.
 See [Local OTA guide](docs/ota.md) for setup and testing.

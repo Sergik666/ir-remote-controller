@@ -6,6 +6,8 @@
 extern uint32_t clockMs;
 inline unsigned long millis() { return clockMs; }
 struct ESPClass {
+    unsigned restarts=0;
+    void restart(){++restarts;}
     unsigned real=4194304, configured=4194304, sketch=530000, freeSketch=1200000, heap=30000, block=27000;
     unsigned getFlashChipRealSize() {return real;}
     unsigned getFlashChipSize() {return configured;}
