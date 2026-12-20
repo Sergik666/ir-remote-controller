@@ -11,3 +11,5 @@ include/wifi_config.h
 include/settings_auth.h
 
 include/ota_config.h
+
+include/remote_ota_config.h

@@ -4,6 +4,7 @@
 #include <WiFiClientSecureBearSSL.h>
 #include <MQTT.h>
 #include "services/config_service.h"
+#include "services/ota_probe.h"
 #include "services/ir_service.h"
 #include "services/restore_service.h"
 
@@ -23,6 +24,12 @@ private:
     RestoreService& restore_;
     RestorePlan pendingRestore_;
     bool restorePending_ = false;
+    OtaProbeRequest probe_;
+    bool probePending_ = false, probeReady_ = false;
+    char lastProbeId_[33] = {};
+    const char* lastProbeResult_ = "";
+    uint32_t lastProbeBytes_ = 0;
+    void executeProbe();
     MqttConfig active_;
     BearSSL::WiFiClientSecure transport_;
     MQTTClient mqtt_{512};
@@ -34,7 +41,7 @@ private:
     unsigned long nextAttempt_ = 0;
     unsigned long retryMs_ = 5000;
 
-    enum class Reply { None, Pong, UnknownAction, InvalidAction, SendIr, InvalidProtocol, InvalidCode, InvalidBits, SaveRestore, GetRestore, ConfigureRestore, ClearRestore, InvalidRestore, RestoreBusy };
+    enum class Reply { None, Pong, UnknownAction, InvalidAction, SendIr, InvalidProtocol, InvalidCode, InvalidBits, SaveRestore, GetRestore, ConfigureRestore, ClearRestore, InvalidRestore, RestoreBusy, OtaProbe, InvalidProbe, ProbeBusy };
     struct Command { char id[65]; Reply reply; uint32_t code; unsigned long queuedAt; };
 #ifndef MQTT_COMMAND_QUEUE_SIZE
 #define MQTT_COMMAND_QUEUE_SIZE 8
