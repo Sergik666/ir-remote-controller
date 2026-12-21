@@ -57,8 +57,7 @@ void MqttService::disconnect(bool graceful) {
     errorHead_ = errorCount_ = 0;
     preferError_ = false;
     restorePending_ = false;
-    probePending_ = probeReady_ = false;
-    probe_ = OtaProbeRequest{};
+    probe_.reset();
     logQueueStats();
     logHeap("after stop");
 }
@@ -76,12 +75,7 @@ bool MqttService::publishOnline() {
     capabilities["ir_receive"] = false;
     capabilities["restore_plan"] = true;
     capabilities["restore_admin"] = true;
-    capabilities["remote_ota_probe"] = otaProbeConfigured();
-    if (lastProbeId_[0]) {
-        doc["ota_probe_id"] = lastProbeId_;
-        doc["ota_probe_result"] = lastProbeResult_;
-        doc["ota_probe_bytes"] = lastProbeBytes_;
-    }
+    capabilities["remote_ota_mqtt_probe"] = true;
     String payload;
     if (doc.overflowed() || !serializeJson(doc, payload)) return false;
     if (!mqtt_.publish(active_.topic_prefix + "info", payload, true, 1)) return false;
@@ -90,19 +84,27 @@ bool MqttService::publishOnline() {
     return true;
 }
 
-static bool probeHex(JsonString v, size_t len) {
-    if (v.isNull() || v.size()!=len || strlen(v.c_str())!=len) return false;
-    for (size_t i=0;i<len;++i) {
-        char c=v.c_str()[i];
-        if (!((c>='0'&&c<='9')||(c>='a'&&c<='f'))) return false;
-    }
-    return true;
-}
-
 void MqttService::handleMessage(String& topic, String& payload) {
     if (!topic.startsWith(active_.topic_prefix) ||
         topic.length() != active_.topic_prefix.length() + 7 ||
         !topic.endsWith("command")) return;
+    if (payload.length() && payload[0] == '!') {
+        const bool wasActive = probe_.active();
+        const uint32_t before = probe_.received();
+        probe_.receive(payload.c_str(), payload.length(), millis(),
+            !count_ && !errorCount_ && !restorePending_ && !pausedForOta_);
+        if (!wasActive && probe_.active()) {
+            Serial.printf("MQTT OTA test started; heap=%u\n", ESP.getFreeHeap());
+        } else if (wasActive && !probe_.active()) {
+            Serial.printf("MQTT OTA test ended: %s, bytes=%lu, heap=%u\n",
+                probe_.verified() ? "verified" : "failed",
+                static_cast<unsigned long>(probe_.received()), ESP.getFreeHeap());
+        } else if (probe_.active() && before/32768 != probe_.received()/32768) {
+            Serial.printf("MQTT OTA test bytes=%lu heap=%u\n",
+                static_cast<unsigned long>(probe_.received()), ESP.getFreeHeap());
+        }
+        return;
+    }
     if (payload.length() > 256) {
         ++dropped_;
         Serial.println("MQTT command dropped: oversized");
@@ -152,26 +154,9 @@ void MqttService::handleMessage(String& topic, String& payload) {
     ++count_;
     ++accepted_;
     Serial.printf("MQTT queued id=%s depth=%u\n", cmd.id, static_cast<unsigned>(count_));
+    if (probe_.active()) { cmd.reply = Reply::ProbeBusy; return; }
     const char* action = doc["action"].as<const char*>();
     if (!action) { cmd.reply = Reply::InvalidAction; return; }
-    if (strcmp(action,"ota_probe")==0) {
-        if (!otaProbeConfigured() || doc.size()!=5 || !probeHex(id,32) ||
-            !probeHex(doc["token"].as<JsonString>(),32) ||
-            !probeHex(doc["sha256"].as<JsonString>(),64) || !doc["size"].is<uint32_t>() ||
-            doc["size"].as<uint32_t>()<4096 || doc["size"].as<uint32_t>()>1044464UL) {
-            cmd.reply=Reply::InvalidProbe; return;
-        }
-        if (probePending_ || strcmp(lastProbeId_,cmd.id)==0 || restore_.busy()) {
-            cmd.reply=Reply::ProbeBusy; return;
-        }
-        memcpy(probe_.id,cmd.id,33);
-        memcpy(probe_.token,doc["token"].as<const char*>(),33);
-        memcpy(probe_.sha256,doc["sha256"].as<const char*>(),65);
-        probe_.size=doc["size"].as<uint32_t>();
-        probePending_=true;
-        cmd.reply=Reply::OtaProbe;
-        return;
-    }
     if (strcmp(action, "ping") == 0) { cmd.reply = Reply::Pong; return; }
     if (strcmp(action, "get_restore") == 0 || strcmp(action, "clear_restore") == 0) {
         if (doc.size() != 2) { cmd.reply = Reply::InvalidRestore; return; }
@@ -249,17 +234,6 @@ bool MqttService::publishReply() {
         doc["uptime"] = millis() / 1000UL;
         doc["free_heap"] = ESP.getFreeHeap();
         doc["wifi_rssi"] = WiFi.RSSI();
-    } else if (reply == Reply::OtaProbe) {
-        if (probePending_ && strcmp(probe_.id,cmd.id)==0 && canPauseForOta()) {
-            doc["success"]=true;
-            doc["action"]="ota_probe";
-            probeReady_=true;
-        } else {
-            doc["action"]="error";
-            doc["error"]="ota_busy";
-            probePending_=false;
-            probe_=OtaProbeRequest{};
-        }
     } else if (reply == Reply::SendIr) {
         bool duplicate = false;
         bool conflict = false;
@@ -361,11 +335,10 @@ bool MqttService::publishReply() {
     } else {
         doc["action"] = "error";
         switch (reply) {
-            case Reply::InvalidProbe: doc["error"]="invalid_ota_probe"; break;
-            case Reply::ProbeBusy: doc["error"]="ota_busy"; break;
             case Reply::InvalidProtocol: doc["error"] = "unsupported_protocol"; break;
             case Reply::InvalidBits: doc["error"] = "invalid_bits"; break;
             case Reply::InvalidRestore: doc["error"] = "invalid_restore"; break;
+            case Reply::ProbeBusy: doc["error"] = "ota_probe_busy"; break;
             case Reply::RestoreBusy: doc["error"] = "restore_busy"; break;
             case Reply::InvalidCode: doc["error"] = "invalid_code"; break;
             case Reply::UnknownAction: doc["error"] = "unknown_action"; break;
@@ -444,29 +417,9 @@ void MqttService::resumeAfterOta() {
     Serial.println("MQTT resumed after OTA");
 }
 
-void MqttService::executeProbe() {
-    // Called only after the MQTT acknowledgement was published successfully.
-    OtaProbeRequest request=probe_;
-    probePending_=probeReady_=false;
-    probe_=OtaProbeRequest{};
-    memcpy(lastProbeId_,request.id,33);
-    lastProbeBytes_=0;
-    if (!pauseForOta()) {
-        lastProbeResult_="busy";
-        // Other local commands may have arrived during the acknowledgement.
-        // Report failure without dropping them or opening HTTPS.
-        publishOnline();
-        return;
-    }
-    Serial.printf("OTA probe started id=%s heap=%u max_block=%u\n",request.id,ESP.getFreeHeap(),ESP.getMaxFreeBlockSize());
-    lastProbeResult_=runOtaProbe(transport_,request,lastProbeBytes_);
-    transport_.stop();
-    Serial.printf("OTA probe result=%s bytes=%lu\n",lastProbeResult_,static_cast<unsigned long>(lastProbeBytes_));
-    resumeAfterOta();
-}
-
 void MqttService::loop() {
     if (pausedForOta_) return;
+    probe_.expire(millis());
     const auto& c = config_.mqtt();
     if (configChanged(c)) {
         if (configured_) disconnect(true);
@@ -509,7 +462,14 @@ void MqttService::loop() {
         const bool loopOk = mqtt_.loop();
         PERF_REPORT(loopStarted, "mqtt.client.loop", false);
         IR_PERF_START(replyStarted);
-        const bool replyOk = loopOk && publishReply();
+        bool replyOk = loopOk;
+        if (loopOk && probe_.pending()) {
+            char response[160];
+            replyOk = probe_.reply(response, sizeof(response)) &&
+                mqtt_.publish(active_.topic_prefix + "response", response, false, 1);
+        } else if (loopOk) {
+            replyOk = publishReply();
+        }
         PERF_REPORT(replyStarted, "mqtt.publishReply", false);
         if (!loopOk || !replyOk) {
             const int mqttError = static_cast<int>(mqtt_.lastError());
@@ -523,8 +483,6 @@ void MqttService::loop() {
             disconnect();
             Serial.println("MQTT connection lost");
             scheduleRetry();
-        } else if (probeReady_) {
-            executeProbe();
         }
         return;
     }

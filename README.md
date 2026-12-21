@@ -198,5 +198,3 @@ after cancel, timeout or failure. Configure a separate OTA password before
 the first USB upload. Normal USB uploads still use the d1 environment.
 Firmware 1.5.0 also supports uploading a firmware BIN from the authenticated local web page, with CRC32 and size validation, without the PlatformIO callback port.
 See [Local OTA guide](docs/ota.md) for setup and testing.
-
-[Remote OTA download test (21.4.1)](docs/ota-probe.md)
