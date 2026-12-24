@@ -76,6 +76,7 @@ bool MqttService::publishOnline() {
     capabilities["restore_plan"] = true;
     capabilities["restore_admin"] = true;
     capabilities["remote_ota_mqtt_probe"] = true;
+    capabilities["remote_ota_mqtt_group"] = true;
     String payload;
     if (doc.overflowed() || !serializeJson(doc, payload)) return false;
     if (!mqtt_.publish(active_.topic_prefix + "info", payload, true, 1)) return false;

@@ -24,3 +24,31 @@ g++ -std=c++11 -Wno-deprecated-declarations -Itools/mqtt_ota_probe_test/stubs -I
 
 The OpenSSL shim is only for host tests; ESP8266 uses the existing BearSSL
 SHA-256. Actual PlatformIO compile and device test are required.
+
+## Stage 21.6 — grouped transfer (1.7.1)
+
+The original !B / !D protocol stays supported. Firmware advertises
+`remote_ota_mqtt_group` only when it supports grouped mode. The server uses
+one group of up to eight 240-byte data blocks at a time, with a 10 ms
+pacing interval between MQTT publishes. Group data is QoS 0, non-retained,
+on the same command topic:
+
+- !G + job ID (32 hex) + offset (8 hex) + base64 data.
+- !Q + unique request ID (32 hex) + job ID (32 hex), QoS 1 and non-retained.
+- The response to !Q is `ota_mqtt_group` and reports the cumulative
+  contiguous bytes hashed by the controller. Only the correct final
+  SHA-256 produces verified=true.
+
+No extra firmware image or group-sized buffer is held on the controller.
+Duplicate and out-of-order group frames are ignored; a partial ACK makes
+the server resend from the first missing block. Requests and their exact
+receipt snapshots are cached for immediate retry. Missing ACKs are retried
+with the same request ID; a partial group is retried at most twice.
+All state is volatile and expires after 30 seconds without accepted data.
+No automatic resume across a broken MQTT connection, no flash writes.
+The older server can still use single-block mode with this firmware.
+
+Test on actual ESP8266: confirm stable idle connection, then use the
+server's MQTT download test. It should show Grouped · 8 blocks and finish
+with SHA-256 verified. Check heap before, during and after. Throughput is
+network-dependent; host tests do not measure it.
