@@ -52,3 +52,33 @@ Test on actual ESP8266: confirm stable idle connection, then use the
 server's MQTT download test. It should show Grouped · 8 blocks and finish
 with SHA-256 verified. Check heap before, during and after. Throughput is
 network-dependent; host tests do not measure it.
+
+## Stage 21.7 — installation (firmware 1.8.0)
+
+Requires an explicitly requested install job from a trusted MQTT TLS server.
+Existing !B/!D/!G/!Q read-only test is unchanged. The new capability
+`remote_ota_mqtt_install` adds !I (begin install, same payload as !B) and
+!C (commit, same layout as !Q). Installation uses grouped frames only.
+
+The firmware writer checks available sketch space, real flash size, updater
+ownership, and conservative heap thresholds (3800 bytes free, 3000 bytes
+largest block before beginning, 3200 free after allocation). It streams
+uncompressed firmware to U_FLASH using the ESP8266 updater. One final byte
+is held back until the full SHA-256 matches and a separate !C for the same
+job is received. Before commit, cancellation uses Update.end(false) while
+the updater is deliberately incomplete. A timeout (30 s without new data),
+disconnect or mismatch cancels that session. No filesystem update or reset
+is requested in the test mode. The existing local OTA reservation is
+blocked while an install is in progress or staged.
+
+After successful commit, the device attempts to publish its receipt before
+restarting, even if that publication fails. A random per-boot identifier is
+reported in info and pong, allowing the server to verify a new boot rather
+than treating a stale retained version as success. Only trusted BINs with
+matching version metadata should be used. There is no signed-firmware
+policy or automatic boot rollback. Keep USB available, never interrupt power
+during activation, and use a separate test version.
+
+Host protocol tests (same command above) cover early/wrong-job commit,
+duplicate blocks, SHA mismatch, expiry, write/finish rejection and success.
+Hardware compilation and updater behavior must still be tested on D1.

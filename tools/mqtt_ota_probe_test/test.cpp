@@ -6,6 +6,19 @@
 static std::string hx(unsigned v){char s[9];snprintf(s,sizeof(s),"%08x",v);return s;}
 static std::string b64(const std::string& s){unsigned char out[321];int n=EVP_EncodeBlock(out,reinterpret_cast<const unsigned char*>(s.data()),s.size());return std::string(reinterpret_cast<char*>(out),n);}
 static std::string sha(const std::string& s){unsigned char d[32];SHA256(reinterpret_cast<const unsigned char*>(s.data()),s.size(),d);std::string h;for(auto c:d){char b[3];snprintf(b,3,"%02x",c);h+=b;}return h;}
+struct Writer : MqttOtaWriter {
+    std::string data;
+    uint32_t size=0;
+    unsigned commits=0;
+    bool open=false, reject=false, failWrite=false, failFinish=false;
+    bool begin(uint32_t n) override { if(reject||open)return false; size=n; data.clear(); open=true; return true; }
+    bool write(uint8_t* bytes,size_t n) override {
+        if(!open||failWrite||data.size()+n>size)return false;
+        data.append(reinterpret_cast<char*>(bytes),n); return true;
+    }
+    void cancel() override { open=false; }
+    bool finish() override { if(!open||data.size()!=size||failFinish)return false; open=false; ++commits; return true; }
+};
 int main(){
     MqttOtaProbe p; std::string image(4097,0);
     for(size_t i=0;i<image.size();++i) image[i]=i%256;
@@ -52,5 +65,43 @@ int main(){
     p.reset(); send("!B"+job+hx(image.size())+std::string(64,'0'));
     for(size_t i=0;i<image.size();i+=240) data(i,job);
     assert(send(query('e')).find("\"success\":false")!=std::string::npos);
-    std::cout<<"MQTT probe tests OK\n";
+    Writer w;
+    MqttOtaProbe inst(&w);
+    image[0]=char(0xe9);
+    const auto ibegin="!I"+job+hx(image.size())+sha(image);
+    const auto commit="!C"+std::string(32,'9')+job;
+    auto command=[&](const std::string& msg,unsigned t=1){
+        inst.receive(msg.data(),msg.size(),t,true);
+        char out[176]; assert(inst.reply(out,sizeof(out)));
+        return std::string(out);
+    };
+    auto transfer=[&](){
+        for(size_t off=0;off<image.size();off+=240){
+            auto msg="!G"+job+hx(off)+b64(image.substr(off,240));
+            inst.receive(msg.data(),msg.size(),1,true);
+            inst.receive(msg.data(),msg.size(),1,true);
+        }
+    };
+    assert(command(ibegin).find("\"success\":true")!=std::string::npos);
+    assert(command(commit).find("\"success\":false")!=std::string::npos);
+    transfer();
+    assert(w.data.size()==image.size()-1 && w.commits==0 && inst.busy());
+    assert(command(query('5')).find("\"verified\":true")!=std::string::npos);
+    assert(command("!C"+std::string(32,'8')+std::string(32,'f')).find("\"success\":false")!=std::string::npos);
+    assert(w.commits==0);
+    assert(command(commit).find("\"success\":true")!=std::string::npos);
+    assert(inst.rebootRequested() && w.commits==1 && w.data==image);
+    inst.reset(); command(ibegin); transfer(); inst.expire(30001);
+    assert(!w.open && w.commits==1 && !inst.busy());
+    inst.reset(); command("!I"+job+hx(image.size())+std::string(64,'0')); transfer();
+    assert(!w.open && !inst.verified() && w.commits==1);
+    assert(command(commit).find("\"success\":false")!=std::string::npos);
+    inst.reset(); command(ibegin); w.failWrite=true; transfer();
+    assert(!w.open && !inst.verified() && w.commits==1); w.failWrite=false;
+    inst.reset(); command(ibegin); transfer(); w.failFinish=true;
+    assert(command(commit).find("\"success\":false")!=std::string::npos);
+    assert(!inst.rebootRequested() && w.commits==1);
+    inst.reset(); w.reject=true;
+    assert(command(ibegin).find("\"success\":false")!=std::string::npos);
+    std::cout<<"MQTT probe and install tests OK\n";
 }

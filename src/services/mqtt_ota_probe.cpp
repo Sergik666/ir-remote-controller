@@ -34,16 +34,27 @@ bool MqttOtaProbe::append(const char* data,size_t n,uint32_t now) {
     const size_t len=decode(data,n,bytes);
     const uint32_t remaining=size_-received_;
     if(!len || len!=(remaining>BLOCK?BLOCK:remaining)) return false;
+    if (install_) {
+        // Keep one byte unwritten until explicit commit. Even if cancel()
+        // calls Update.end(false), the incomplete updater cannot activate.
+        if (remaining == len) lastByte_ = bytes[len-1];
+        const size_t writeLen = len - (remaining == len ? 1 : 0);
+        if ((received_ == 0 && bytes[0] != 0xe9) ||
+            (writeLen && !writer_->write(bytes, writeLen))) {
+            writer_->cancel(); active_=false; verified_=false; return false;
+        }
+    }
     br_sha256_update(&hash_,bytes,len); received_+=len; touched_=now;
     if(received_==size_) {
         uint8_t actual[32]; br_sha256_out(&hash_,actual);
         active_=false; verified_=memcmp(actual,expected_,32)==0;
+        if (install_ && !verified_) writer_->cancel();
     }
     return true;
 }
 void MqttOtaProbe::receive(const char* p,size_t n,uint32_t now,bool allowed) {
     expire(now);
-    if(pending_||n<34||p[0]!='!'||!hex(p+2,32)) return;
+    if(reboot_||pending_||n<34||p[0]!='!'||!hex(p+2,32)) return;
     // Group data has no individual acknowledgement. Only the next contiguous
     // block updates the hash. Later blocks and duplicates are ignored.
     if(p[1]=='G') {
@@ -52,20 +63,33 @@ void MqttOtaProbe::receive(const char* p,size_t n,uint32_t now,bool allowed) {
         append(p+42,n-42,now);
         return;
     }
-    if(p[1]!='B'&&p[1]!='D'&&p[1]!='Q') return;
+    if(p[1]!='B'&&p[1]!='I'&&p[1]!='C'&&p[1]!='D'&&p[1]!='Q') return;
     // Cache the receipt snapshot separately from the streaming hash state.
     if(lastId_[0]&&!memcmp(lastId_,p+2,32)) { pending_=true; return; }
     memcpy(lastId_,p+2,32); lastId_[32]=0;
     action_=p[1]; pending_=true; success_=replyVerified_=false;
     replyReceived_=received_;
-    if(action_=='B') {
-        if(!allowed||active_||n!=106||!hex(p+34,72)) return;
+    if(action_=='B'||action_=='I') {
+        if(!allowed||busy()||n!=106||!hex(p+34,72)) return;
         const uint32_t size=number(p+34);
         if(size<4096||size>1044464) return;
+        const bool installing=action_=='I';
+        if (installing && (!writer_ || !writer_->begin(size))) return;
+        install_=installing;
         memcpy(job_,p+2,32); job_[32]=0;
         for(size_t i=0;i<32;++i) expected_[i]=(digit(p[42+i*2])<<4)|digit(p[43+i*2]);
         size_=size; received_=replyReceived_=0; touched_=now; active_=true; verified_=false;
         br_sha256_init(&hash_); success_=true; return;
+    }
+    if(action_=='C') {
+        if (n!=66 || !job_[0] || memcmp(job_,p+34,32) ||
+            !install_ || active_ || !verified_ || !writer_) return;
+        // SHA-256 is verified, exact size received, and only now the last
+        // byte and updater end may schedule the bootloader copy.
+        if (!writer_->write(&lastByte_,1) || !writer_->finish()) {
+            writer_->cancel(); verified_=false; return;
+        }
+        reboot_=true; success_=replyVerified_=true; return;
     }
     if(action_=='Q') {
         if(n!=66||!job_[0]||memcmp(job_,p+34,32)) return;
@@ -75,7 +99,7 @@ void MqttOtaProbe::receive(const char* p,size_t n,uint32_t now,bool allowed) {
         return;
     }
     // Original single-block mode remains compatible with 1.7.0 servers.
-    if(!active_||n<78||n>394||memcmp(job_,p+34,32)||!hex(p+66,8)) return;
+    if(install_||!active_||n<78||n>394||memcmp(job_,p+34,32)||!hex(p+66,8)) return;
     if(number(p+66)!=received_||!append(p+74,n-74,now)) { active_=false; return; }
     replyReceived_=received_;
     replyVerified_=verified_;
@@ -84,7 +108,7 @@ void MqttOtaProbe::receive(const char* p,size_t n,uint32_t now,bool allowed) {
 bool MqttOtaProbe::reply(char* out,size_t n) {
     if(!pending_) return false;
     pending_=false;
-    const char* action=action_=='B'?"begin":action_=='Q'?"group":"chunk";
+    const char* action=action_=='B'?"begin":action_=='I'?"install_begin":action_=='C'?"install_commit":action_=='Q'?"group":"chunk";
     const int count=snprintf(out,n,"{\"request_id\":\"%s\",\"success\":%s,\"action\":\"ota_mqtt_%s\",\"received\":%lu,\"verified\":%s}",lastId_,success_?"true":"false",action,static_cast<unsigned long>(replyReceived_),replyVerified_?"true":"false");
     return count>0&&static_cast<size_t>(count)<n;
 }

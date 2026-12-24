@@ -2,6 +2,10 @@
 #include "mqtt_root_ca.h"
 #include "firmware_version.h"
 #include <time.h>
+#include <Updater.h>
+extern "C" {
+#include <osapi.h>
+}
 #include <ArduinoJson.h>
 #include "perf_diagnostics.h"
 
@@ -17,7 +21,45 @@ void logHeap(const char* stage) {
 }
 }
 
+bool MqttService::FlashWriter::begin(uint32_t size) {
+    if (owned_ || Update.isRunning() || size > ESP.getFreeSketchSpace() ||
+        ESP.getFlashChipRealSize() < ESP.getFlashChipSize() ||
+        ESP.getFreeHeap() < 3800 || ESP.getMaxFreeBlockSize() < 3000) {
+        Serial.println("MQTT OTA install refused: flash, heap or busy");
+        return false;
+    }
+    owned_ = Update.begin(size, U_FLASH);
+    if (!owned_) { Serial.printf("MQTT OTA begin failed: %u\n", Update.getError()); return false; }
+    if (ESP.getFreeHeap() < 3200) { cancel(); return false; }
+    Serial.printf("MQTT OTA flash staging started: heap=%u\n", ESP.getFreeHeap());
+    return true;
+}
+bool MqttService::FlashWriter::write(uint8_t* data, size_t size) {
+    if (!owned_) return false;
+    if (Update.write(data, size) != size || Update.hasError()) {
+        Serial.printf("MQTT OTA write failed: %u\n", Update.getError());
+        return false;
+    }
+    return true;
+}
+void MqttService::FlashWriter::cancel() {
+    if (!owned_) return;
+    // The protocol has not provided the final byte before commit.
+    if (Update.isRunning()) Update.end(false);
+    owned_ = false;
+    Serial.println("MQTT OTA staging cancelled");
+}
+bool MqttService::FlashWriter::finish() {
+    if (!owned_) return false;
+    const bool ok = Update.end(false);
+    owned_ = false;
+    Serial.printf("MQTT OTA activation %s; error=%u\n", ok ? "scheduled" : "failed", Update.getError());
+    return ok;
+}
+
 void MqttService::begin() {
+    snprintf(bootId_, sizeof(bootId_), "%08lx%08lx",
+        static_cast<unsigned long>(os_random()), static_cast<unsigned long>(os_random()));
     transport_.setTrustAnchors(&trustAnchor);
     transport_.setTimeout(MQTT_TRANSPORT_TIMEOUT_MS);
     mqtt_.setOptions(30, true, MQTT_COMMAND_TIMEOUT_MS);
@@ -67,6 +109,7 @@ bool MqttService::publishOnline() {
     doc["hardware"] = "Wemos D1 R1";
     doc["platform"] = "ESP8266";
     doc["firmware_version"] = FIRMWARE_VERSION;
+    doc["boot_id"] = bootId_;
     doc["ip_address"] = WiFi.localIP().toString();
     doc["wifi_rssi"] = WiFi.RSSI();
     doc["free_heap"] = ESP.getFreeHeap();
@@ -77,6 +120,7 @@ bool MqttService::publishOnline() {
     capabilities["restore_admin"] = true;
     capabilities["remote_ota_mqtt_probe"] = true;
     capabilities["remote_ota_mqtt_group"] = true;
+    capabilities["remote_ota_mqtt_install"] = true;
     String payload;
     if (doc.overflowed() || !serializeJson(doc, payload)) return false;
     if (!mqtt_.publish(active_.topic_prefix + "info", payload, true, 1)) return false;
@@ -95,10 +139,10 @@ void MqttService::handleMessage(String& topic, String& payload) {
         probe_.receive(payload.c_str(), payload.length(), millis(),
             !count_ && !errorCount_ && !restorePending_ && !pausedForOta_);
         if (!wasActive && probe_.active()) {
-            Serial.printf("MQTT OTA test started; heap=%u\n", ESP.getFreeHeap());
+            Serial.printf("MQTT OTA %s started; heap=%u\n", probe_.installing() ? "install" : "test", ESP.getFreeHeap());
         } else if (wasActive && !probe_.active()) {
-            Serial.printf("MQTT OTA test ended: %s, bytes=%lu, heap=%u\n",
-                probe_.verified() ? "verified" : "failed",
+            Serial.printf("MQTT OTA %s transfer ended: %s, bytes=%lu, heap=%u\n",
+                probe_.installing() ? "install" : "test", probe_.verified() ? "verified" : "failed",
                 static_cast<unsigned long>(probe_.received()), ESP.getFreeHeap());
         } else if (probe_.active() && before/32768 != probe_.received()/32768) {
             Serial.printf("MQTT OTA test bytes=%lu heap=%u\n",
@@ -155,7 +199,7 @@ void MqttService::handleMessage(String& topic, String& payload) {
     ++count_;
     ++accepted_;
     Serial.printf("MQTT queued id=%s depth=%u\n", cmd.id, static_cast<unsigned>(count_));
-    if (probe_.active()) { cmd.reply = Reply::ProbeBusy; return; }
+    if (probe_.busy()) { cmd.reply = Reply::ProbeBusy; return; }
     const char* action = doc["action"].as<const char*>();
     if (!action) { cmd.reply = Reply::InvalidAction; return; }
     if (strcmp(action, "ping") == 0) { cmd.reply = Reply::Pong; return; }
@@ -232,6 +276,7 @@ bool MqttService::publishReply() {
     doc["success"] = reply == Reply::Pong;
     if (reply == Reply::Pong) {
         doc["action"] = "pong";
+        doc["boot_id"] = bootId_;
         doc["uptime"] = millis() / 1000UL;
         doc["free_heap"] = ESP.getFreeHeap();
         doc["wifi_rssi"] = WiFi.RSSI();
@@ -465,13 +510,29 @@ void MqttService::loop() {
         IR_PERF_START(replyStarted);
         bool replyOk = loopOk;
         if (loopOk && probe_.pending()) {
-            char response[160];
+            char response[176];
             replyOk = probe_.reply(response, sizeof(response)) &&
                 mqtt_.publish(active_.topic_prefix + "response", response, false, 1);
         } else if (loopOk) {
             replyOk = publishReply();
         }
         PERF_REPORT(replyStarted, "mqtt.publishReply", false);
+        if (probe_.rebootRequested()) {
+            // The commit may arrive inside the previous QoS 1 publish.
+            // Attempt its still-pending receipt before reboot if possible.
+            if (replyOk && probe_.pending()) {
+                char response[176];
+                if (probe_.reply(response, sizeof(response)))
+                    mqtt_.publish(active_.topic_prefix + "response", response, false, 1);
+            }
+            // Commit is irreversible at this point. Even a lost ACK must
+            // not prevent reboot; server verifies a new boot ID and version.
+            Serial.println("MQTT OTA restarting into verified firmware");
+            Serial.flush();
+            delay(200);
+            ESP.restart();
+            return;
+        }
         if (!loopOk || !replyOk) {
             const int mqttError = static_cast<int>(mqtt_.lastError());
             const int returnCode = static_cast<int>(mqtt_.returnCode());

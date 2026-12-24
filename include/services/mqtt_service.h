@@ -14,7 +14,7 @@ public:
     void begin();
     void loop();
     const char* status();
-    bool canPauseForOta() const { return count_ == 0 && errorCount_ == 0 && !restorePending_ && !probe_.active() && !probe_.pending(); }
+    bool canPauseForOta() const { return count_ == 0 && errorCount_ == 0 && !restorePending_ && !probe_.busy() && !probe_.pending(); }
     bool pauseForOta();
     void resumeAfterOta();
     bool isConnected() { return mqtt_.connected(); }
@@ -27,7 +27,17 @@ private:
     MqttConfig active_;
     BearSSL::WiFiClientSecure transport_;
     MQTTClient mqtt_{512};
-    MqttOtaProbe probe_;
+    class FlashWriter final : public MqttOtaWriter {
+    public:
+        bool begin(uint32_t size) override;
+        bool write(uint8_t* data, size_t size) override;
+        void cancel() override;
+        bool finish() override;
+    private:
+        bool owned_ = false;
+    } writer_;
+    MqttOtaProbe probe_{&writer_};
+    char bootId_[17] = {};
     bool pausedForOta_ = false;
     bool configured_ = false;
     bool attempted_ = false;

@@ -5,21 +5,40 @@
 #include <stdio.h>
 #include <bearssl/bearssl.h>
 
-// Read-only diagnostic. No filesystem, updater, IR or network calls.
+// An optional writer stages U_FLASH only; no filesystem updates.
+struct MqttOtaWriter {
+    virtual bool begin(uint32_t size) = 0;
+    virtual bool write(uint8_t* data, size_t size) = 0;
+    virtual void cancel() = 0;
+    virtual bool finish() = 0;
+};
+
+// Streaming SHA-256, with explicit two-phase firmware installation.
 class MqttOtaProbe {
 public:
     static constexpr size_t BLOCK = 240;
+    explicit MqttOtaProbe(MqttOtaWriter* writer = nullptr) : writer_(writer) {}
+    bool busy() const { return active_ || (install_ && verified_) || reboot_; }
+    bool rebootRequested() const { return reboot_; }
+    bool installing() const { return install_; }
     bool active() const { return active_; }
     bool pending() const { return pending_; }
     uint32_t received() const { return received_; }
     bool verified() const { return verified_; }
-    void reset() { active_ = pending_ = verified_ = false; lastId_[0] = job_[0] = 0; }
-    void expire(uint32_t now) { if (job_[0] && uint32_t(now - touched_) >= 30000) reset(); }
+    void reset() {
+        if (install_ && !reboot_ && writer_) writer_->cancel();
+        active_ = pending_ = verified_ = install_ = reboot_ = false;
+        lastId_[0] = job_[0] = 0;
+    }
+    void expire(uint32_t now) { if (!reboot_ && job_[0] && uint32_t(now - touched_) >= 30000) reset(); }
     void receive(const char* p, size_t n, uint32_t now, bool allowed);
     bool reply(char* out, size_t n);
 private:
     bool active_ = false, pending_ = false, success_ = false, verified_ = false;
     bool replyVerified_ = false;
+    MqttOtaWriter* writer_;
+    bool install_ = false, reboot_ = false;
+    uint8_t lastByte_ = 0;
     char action_ = 'B';
     uint32_t replyReceived_ = 0;
     bool append(const char* data, size_t len, uint32_t now);
