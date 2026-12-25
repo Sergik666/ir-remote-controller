@@ -1,4 +1,4 @@
-// Temporary entry point for stages 23.2 through 23.4. Normal d1 builds do not compile
+// Temporary entry point for stages 23.2 through 23.5. Normal d1 builds do not compile
 // any ESP32-specific code from this file.
 #if defined(IR_REMOTE_C3_STAGE)
 #include <Arduino.h>
@@ -14,6 +14,11 @@
 #include "platform/esp32c3_local_web.h"
 #endif
 
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+#include "services/mqtt_service.h"
+#include "platform/esp32c3_mqtt_web.h"
+#endif
+
 #if !defined(CONFIG_IDF_TARGET_ESP32C3)
 #error This stage is intended for ESP32-C3 only
 #endif
@@ -24,8 +29,13 @@ ConfigService config;
 WebServer server(80);
 #if defined(IR_REMOTE_C3_IR_ENABLED)
 constexpr uint16_t IR_SEND_PIN = 4;
-constexpr const char* STAGE = "23.4";
 IRService ir(IR_SEND_PIN);
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+constexpr const char* STAGE = "23.5";
+MqttService mqtt(config, ir);
+#else
+constexpr const char* STAGE = "23.4";
+#endif
 #else
 constexpr const char* STAGE = "23.2";
 #endif
@@ -65,7 +75,15 @@ void status() {
 #else
     doc["local_web_enabled"] = false;
 #endif
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+    doc["mqtt_supported"] = true;
+    doc["mqtt_enabled"] = config.mqtt().enabled;
+    doc["mqtt_status"] = mqtt.status();
+#else
+    doc["mqtt_supported"] = false;
     doc["mqtt_enabled"] = false;
+    doc["mqtt_status"] = "disabled";
+#endif
     doc["ota_enabled"] = false;
     String result;
     if (doc.overflowed() || !serializeJson(doc, result)) {
@@ -84,7 +102,11 @@ void setup() {
 #if defined(IR_REMOTE_C3_IR_ENABLED)
     ir.begin();
     Serial.printf("C3 IR TX ready: GPIO%u, NEC; no automatic transmission\n", (unsigned)IR_SEND_PIN);
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+    Serial.println("WiFi + LittleFS + local web + MQTT TLS; OTA, restore, IR RX disabled");
+#else
     Serial.println("WiFi + LittleFS + local web remote; MQTT, OTA, IR RX disabled");
+#endif
 #else
     Serial.println("WiFi + LittleFS + read-only diagnostics; IR, MQTT, OTA disabled");
 #endif
@@ -95,11 +117,15 @@ void setup() {
     } else {
         Serial.println("LittleFS unavailable; no automatic format; continuing");
     }
-    // Do not act on persisted MQTT or restore settings at this stage.
+    // No boot restore or OTA at this stage.
     wifi.begin();
     server.on("/api/status", HTTP_GET, status);
 #if defined(IR_REMOTE_C3_IR_ENABLED)
     registerC3LocalWeb(server, ir);
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+    registerC3MqttWeb(server, config, mqtt);
+    mqtt.begin();
+#endif
 #else
     server.on("/", HTTP_GET, status);
     server.onNotFound([]() { server.send(404, "text/plain", "Stage 23.2: diagnostic API only"); });
@@ -127,6 +153,9 @@ void loop() {
         }
         server.handleClient();
     }
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+    mqtt.loop();
+#endif
     const unsigned long now = millis();
     if (now - lastReport >= 10000UL) {
         lastReport = now;
@@ -135,6 +164,9 @@ void loop() {
                       wifi.isConnected() ? (long)WiFi.RSSI() : 0L,
                       (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
                       (unsigned long)ESP.getMaxAllocHeap(), fsReady ? "ready" : "unavailable");
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+        Serial.printf("C3 MQTT status=%s\n", mqtt.status());
+#endif
     }
     delay(1);
 }

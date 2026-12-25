@@ -3,8 +3,14 @@
 #include <ArduinoJson.h>
 
 namespace {
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+// Do not import a copied ESP8266 config accidentally.
+constexpr char PATH[] = "/config-c3.json";
+constexpr char TEMP[] = "/config-c3.tmp";
+#else
 constexpr char PATH[] = "/config.json";
 constexpr char TEMP[] = "/config.tmp";
+#endif
 constexpr size_t MAX_SIZE = 4096;
 }
 

@@ -1,26 +1,44 @@
 #pragma once
 #include <Arduino.h>
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#else
 #include <ESP8266WiFi.h>
 #include <WiFiClientSecureBearSSL.h>
+#endif
 #include <MQTT.h>
 #include "services/config_service.h"
 #include "services/ir_service.h"
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
 #include "services/restore_service.h"
 #include "services/mqtt_ota_probe.h"
+#endif
 
 class MqttService {
 public:
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+    MqttService(ConfigService& config, IRService& ir) : config_(config), ir_(ir) {}
+#else
     MqttService(ConfigService& config, IRService& ir, RestoreService& restore) : config_(config), ir_(ir), restore_(restore) {}
+#endif
     void begin();
     void loop();
     const char* status();
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
     bool canPauseForOta() const { return count_ == 0 && errorCount_ == 0 && !restorePending_ && !probe_.busy() && !probe_.pending(); }
     bool pauseForOta();
     void resumeAfterOta();
+#endif
     bool isConnected() { return mqtt_.connected(); }
 private:
     ConfigService& config_;
     IRService& ir_;
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+    MqttConfig active_;
+    WiFiClientSecure transport_;
+    MQTTClient mqtt_{1024};
+#else
     RestoreService& restore_;
     RestorePlan pendingRestore_;
     bool restorePending_ = false;
@@ -37,6 +55,7 @@ private:
         bool owned_ = false;
     } writer_;
     MqttOtaProbe probe_{&writer_};
+#endif
     char bootId_[17] = {};
     bool pausedForOta_ = false;
     bool configured_ = false;

@@ -2,16 +2,28 @@
 #include "mqtt_root_ca.h"
 #include "firmware_version.h"
 #include <time.h>
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+#include <esp_system.h>
+#else
 #include <Updater.h>
 extern "C" {
 #include <osapi.h>
 }
+#endif
 #include <ArduinoJson.h>
 #include "perf_diagnostics.h"
 
 namespace {
 constexpr time_t MIN_VALID_TIME = 1704067200; // 2024-01-01 UTC
 constexpr unsigned long MAX_RETRY_MS = 60000;
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+void logHeap(const char* stage) {
+    Serial.printf("MQTT heap [%s]: free=%u, max_block=%u, min_heap=%u\n",
+        stage, static_cast<unsigned>(ESP.getFreeHeap()),
+        static_cast<unsigned>(ESP.getMaxAllocHeap()),
+        static_cast<unsigned>(ESP.getMinFreeHeap()));
+}
+#else
 BearSSL::X509List trustAnchor(MQTT_ROOT_CA);
 void logHeap(const char* stage) {
     Serial.printf("MQTT heap [%s]: free=%u, max_block=%u, fragmentation=%u%%\n",
@@ -19,8 +31,10 @@ void logHeap(const char* stage) {
         static_cast<unsigned>(ESP.getMaxFreeBlockSize()),
         static_cast<unsigned>(ESP.getHeapFragmentation()));
 }
+#endif
 }
 
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
 bool MqttService::FlashWriter::begin(uint32_t size) {
     if (owned_ || Update.isRunning() || size > ESP.getFreeSketchSpace() ||
         ESP.getFlashChipRealSize() < ESP.getFlashChipSize() ||
@@ -57,11 +71,22 @@ bool MqttService::FlashWriter::finish() {
     return ok;
 }
 
+#endif
+
 void MqttService::begin() {
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+    snprintf(bootId_, sizeof(bootId_), "%08lx%08lx",
+        static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()));
+    transport_.setCACert(MQTT_ROOT_CA);
+    // Arduino ESP32 2.x secure-client timeout arguments are in seconds.
+    transport_.setTimeout((MQTT_TRANSPORT_TIMEOUT_MS + 999UL) / 1000UL);
+    transport_.setHandshakeTimeout(10);
+#else
     snprintf(bootId_, sizeof(bootId_), "%08lx%08lx",
         static_cast<unsigned long>(os_random()), static_cast<unsigned long>(os_random()));
     transport_.setTrustAnchors(&trustAnchor);
     transport_.setTimeout(MQTT_TRANSPORT_TIMEOUT_MS);
+#endif
     mqtt_.setOptions(30, true, MQTT_COMMAND_TIMEOUT_MS);
     mqtt_.onMessage([this](String& topic, String& payload) {
         handleMessage(topic, payload);
@@ -98,16 +123,24 @@ void MqttService::disconnect(bool graceful) {
     lostErrorReplies_ += errorCount_;
     errorHead_ = errorCount_ = 0;
     preferError_ = false;
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
     restorePending_ = false;
     probe_.reset();
+#endif
     logQueueStats();
     logHeap("after stop");
 }
 
 bool MqttService::publishOnline() {
     JsonDocument doc;
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+    doc["hardware"] = "ESP32-C3 SuperMini";
+    doc["platform"] = "ESP32-C3";
+    doc["stage"] = "23.5";
+#else
     doc["hardware"] = "Wemos D1 R1";
     doc["platform"] = "ESP8266";
+#endif
     doc["firmware_version"] = FIRMWARE_VERSION;
     doc["boot_id"] = bootId_;
     doc["ip_address"] = WiFi.localIP().toString();
@@ -116,11 +149,19 @@ bool MqttService::publishOnline() {
     JsonObject capabilities = doc["capabilities"].to<JsonObject>();
     capabilities["ir_send"] = true;
     capabilities["ir_receive"] = false;
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+    capabilities["restore_plan"] = false;
+    capabilities["restore_admin"] = false;
+    capabilities["remote_ota_mqtt_probe"] = false;
+    capabilities["remote_ota_mqtt_group"] = false;
+    capabilities["remote_ota_mqtt_install"] = false;
+#else
     capabilities["restore_plan"] = true;
     capabilities["restore_admin"] = true;
     capabilities["remote_ota_mqtt_probe"] = true;
     capabilities["remote_ota_mqtt_group"] = true;
     capabilities["remote_ota_mqtt_install"] = true;
+#endif
     String payload;
     if (doc.overflowed() || !serializeJson(doc, payload)) return false;
     if (!mqtt_.publish(active_.topic_prefix + "info", payload, true, 1)) return false;
@@ -134,6 +175,10 @@ void MqttService::handleMessage(String& topic, String& payload) {
         topic.length() != active_.topic_prefix.length() + 7 ||
         !topic.endsWith("command")) return;
     if (payload.length() && payload[0] == '!') {
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+        // Stage 23.5 does not receive or stage firmware.
+        Serial.println("MQTT OTA request ignored: unsupported on this stage");
+#else
         const bool wasActive = probe_.active();
         const uint32_t before = probe_.received();
         probe_.receive(payload.c_str(), payload.length(), millis(),
@@ -148,6 +193,8 @@ void MqttService::handleMessage(String& topic, String& payload) {
             Serial.printf("MQTT OTA test bytes=%lu heap=%u\n",
                 static_cast<unsigned long>(probe_.received()), ESP.getFreeHeap());
         }
+
+#endif
         return;
     }
     if (payload.length() > 256) {
@@ -199,10 +246,13 @@ void MqttService::handleMessage(String& topic, String& payload) {
     ++count_;
     ++accepted_;
     Serial.printf("MQTT queued id=%s depth=%u\n", cmd.id, static_cast<unsigned>(count_));
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
     if (probe_.busy()) { cmd.reply = Reply::ProbeBusy; return; }
+#endif
     const char* action = doc["action"].as<const char*>();
     if (!action) { cmd.reply = Reply::InvalidAction; return; }
     if (strcmp(action, "ping") == 0) { cmd.reply = Reply::Pong; return; }
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
     if (strcmp(action, "get_restore") == 0 || strcmp(action, "clear_restore") == 0) {
         if (doc.size() != 2) { cmd.reply = Reply::InvalidRestore; return; }
         cmd.reply = strcmp(action, "get_restore") == 0 ? Reply::GetRestore : Reply::ClearRestore;
@@ -229,6 +279,7 @@ void MqttService::handleMessage(String& topic, String& payload) {
         cmd.reply = Reply::SaveRestore;
         return;
     }
+#endif
     if (strcmp(action, "send_ir") != 0) { cmd.reply = Reply::UnknownAction; return; }
     JsonString protocol = doc["protocol"].as<JsonString>();
     if (protocol.isNull() || protocol.size() != 3 || memcmp(protocol.c_str(), "NEC", 3) != 0) {
@@ -268,7 +319,9 @@ bool MqttService::publishReply() {
     head_ = (head_ + 1) % MQTT_COMMAND_QUEUE_SIZE;
     --count_;
     const Reply reply = cmd.reply;
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
     char encoded[RESTORE_MAX_STEPS * 12 + 1] = {};
+#endif
     Serial.printf("MQTT processing id=%s wait=%lu ms depth=%u\n", cmd.id,
         millis() - cmd.queuedAt, static_cast<unsigned>(count_));
     JsonDocument doc;
@@ -310,6 +363,7 @@ bool MqttService::publishReply() {
             doc["action"] = "send_ir";
             doc["duplicate"] = duplicate;
         }
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
     } else if (reply == Reply::SaveRestore) {
         const RestorePlan plan = pendingRestore_;
         restorePending_ = false;
@@ -378,6 +432,7 @@ bool MqttService::publishReply() {
             doc["boot_steps"] = restore_.bootCount();
             if (write) Serial.println("MQTT restore settings saved");
         }
+#endif
     } else {
         doc["action"] = "error";
         switch (reply) {
@@ -445,6 +500,7 @@ const char* MqttService::status() {
     return attempted_ ? "reconnecting" : "connecting";
 }
 
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
 bool MqttService::pauseForOta() {
     if (!canPauseForOta()) return false;
     if (pausedForOta_) return true;
@@ -463,9 +519,13 @@ void MqttService::resumeAfterOta() {
     Serial.println("MQTT resumed after OTA");
 }
 
+#endif
+
 void MqttService::loop() {
     if (pausedForOta_) return;
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
     probe_.expire(millis());
+#endif
     const auto& c = config_.mqtt();
     if (configChanged(c)) {
         if (configured_) disconnect(true);
@@ -509,6 +569,10 @@ void MqttService::loop() {
         PERF_REPORT(loopStarted, "mqtt.client.loop", false);
         IR_PERF_START(replyStarted);
         bool replyOk = loopOk;
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+        if (loopOk) replyOk = publishReply();
+        PERF_REPORT(replyStarted, "mqtt.publishReply", false);
+#else
         if (loopOk && probe_.pending()) {
             char response[176];
             replyOk = probe_.reply(response, sizeof(response)) &&
@@ -533,14 +597,21 @@ void MqttService::loop() {
             ESP.restart();
             return;
         }
+#endif
         if (!loopOk || !replyOk) {
             const int mqttError = static_cast<int>(mqtt_.lastError());
             const int returnCode = static_cast<int>(mqtt_.returnCode());
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+            Serial.printf("MQTT failure stage=%s error=%d return_code=%d rssi=%ld wifi_status=%d\n",
+                loopOk ? "publishReply" : "client.loop", mqttError, returnCode,
+                static_cast<long>(WiFi.RSSI()), static_cast<int>(WiFi.status()));
+#else
             char tlsMessage[128] = {};
             const int tlsError = transport_.getLastSSLError(tlsMessage, sizeof(tlsMessage));
             Serial.printf("MQTT failure stage=%s error=%d return_code=%d tls=%d rssi=%ld wifi_status=%d\n",
                 loopOk ? "publishReply" : "client.loop", mqttError, returnCode, tlsError,
                 static_cast<long>(WiFi.RSSI()), static_cast<int>(WiFi.status()));
+#endif
             logHeap("before failure disconnect");
             disconnect();
             Serial.println("MQTT connection lost");
@@ -571,11 +642,18 @@ void MqttService::loop() {
             static_cast<unsigned>(ESP.getFreeHeap()));
     } else {
         logHeap("connect failed");
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+        Serial.printf("MQTT connect failed; error: %d; return code: %d; free heap: %u\n",
+            static_cast<int>(mqtt_.lastError()), static_cast<int>(mqtt_.returnCode()),
+            static_cast<unsigned>(ESP.getFreeHeap()));
+#else
         char error[128] = {};
         int tlsError = transport_.getLastSSLError(error, sizeof(error));
         Serial.printf("MQTT failed; error: %d; return code: %d; TLS: %d; free heap: %u\n",
             static_cast<int>(mqtt_.lastError()), static_cast<int>(mqtt_.returnCode()),
             tlsError, static_cast<unsigned>(ESP.getFreeHeap()));
+       
+#endif
         disconnect();
         scheduleRetry();
     }

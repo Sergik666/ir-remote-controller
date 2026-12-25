@@ -30,7 +30,7 @@ static const char C3_IR_TEST_PAGE[] PROGMEM = R"HTML(<!doctype html>
 <p class="muted">GPIO4 &middot; NEC 32-bit</p>
 <p id="status" role="status" aria-live="polite">Loading commands...</p>
 <div id="buttons"></div>
-<p class="muted">A successful request confirms transmission was requested, not the appliance state. MQTT and OTA are disabled.</p>
+<p class="muted">A successful request confirms transmission was requested, not the appliance state. This test uses local HTTP, not MQTT.</p>
 <a href="/api/status">Controller diagnostics</a>
 </main><script>
 const statusNode=document.getElementById('status');

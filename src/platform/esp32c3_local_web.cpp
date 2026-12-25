@@ -17,8 +17,9 @@ dt{color:#9ca3af;font-size:13px;margin-top:12px}dd{margin:4px 0;overflow-wrap:an
 </style></head>
 <body><main class="remote"><a href="/">Back to remote</a>
 <h2 style="color:white;font-size:22px">Controller details</h2>
-<p class="note">Read-only diagnostics. MQTT, OTA and boot restore are not available on this stage.</p>
+<p class="note">Read-only diagnostics. OTA and boot restore are not available on this stage.</p>
 <dl id="details" aria-live="polite"><dt>Status</dt><dd>Loading...</dd></dl>
+<p id="mqtt-link" hidden><a href="/settings/mqtt">MQTT settings</a></p>
 <p><a href="/api/status">Raw diagnostics (JSON)</a></p>
 <p><a href="/ir-test">IR test</a></p>
 </main>
@@ -29,11 +30,12 @@ dt{color:#9ca3af;font-size:13px;margin-top:12px}dd{margin:4px 0;overflow-wrap:an
   const response=await fetch('/api/status',{cache:'no-store'});
   if(!response.ok)throw Error('HTTP '+response.status);
   const d=await response.json();
+  document.getElementById('mqtt-link').hidden=!d.mqtt_supported;
   const fields=[
    ['Hardware',d.hardware],['Stage',d.stage],['Base firmware',d.base_firmware],
    ['IP address',d.ip_address],['Wi-Fi signal',d.wifi_rssi+' dBm'],
    ['Free heap',d.free_heap+' B'],['LittleFS',d.littlefs_ready?'Ready':'Unavailable'],
-   ['IR transmitter','GPIO'+d.ir_send_gpio],['Uptime',d.uptime+' s']
+   ['IR transmitter','GPIO'+d.ir_send_gpio],['MQTT',d.mqtt_status??'disabled'],['Uptime',d.uptime+' s']
   ];
   details.replaceChildren();
   for(const [label,value] of fields){
@@ -52,8 +54,13 @@ void sendPage(WebServer& server, const char* type, const char* content) {
 }
 
 void registerC3LocalWeb(WebServer& server, IRService& ir) {
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+    const char* headerKeys[] = {"X-IR-Test-Request", "X-Settings-Request", "Content-Type"};
+    server.collectHeaders(headerKeys, 3);
+#else
     const char* headerKeys[] = {"X-IR-Test-Request"};
     server.collectHeaders(headerKeys, 1);
+#endif
 
     server.on("/", HTTP_GET, [&server]() {
         sendPage(server, "text/html; charset=utf-8", WEB_INDEX);
@@ -73,10 +80,12 @@ void registerC3LocalWeb(WebServer& server, IRService& ir) {
     server.on("/favicon.ico", HTTP_GET, [&server]() {
         server.send(204, "text/plain", "");
     });
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
     server.on("/api/mqtt/status", HTTP_GET, [&server]() {
         server.sendHeader("Cache-Control", "no-store");
         server.send(200, "application/json", "{\"status\":\"disabled\"}");
     });
+#endif
     server.on("/api/commands", HTTP_GET, [&server, &ir]() {
         server.send(200, "application/json", ir.commandsJson());
     });
