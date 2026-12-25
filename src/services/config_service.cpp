@@ -21,10 +21,16 @@ bool ConfigService::valid(const MqttConfig& c) {
 
 bool ConfigService::begin() {
     mqtt_ = MqttConfig{};
+#if defined(ARDUINO_ARCH_ESP32)
+    // The default ESP32 partition table labels the filesystem "spiffs".
+    // LittleFS uses that partition without automatically erasing it.
+    mounted_ = LittleFS.begin(false);
+#else
     LittleFSConfig fsConfig;
     fsConfig.setAutoFormat(false);
     LittleFS.setConfig(fsConfig);
     mounted_ = LittleFS.begin();
+#endif
     if (!mounted_) {
         Serial.println("LittleFS mount failed");
         return false;
@@ -34,7 +40,7 @@ bool ConfigService::begin() {
         Serial.println("Config missing; MQTT disabled by default");
         return true;
     }
-    File file = LittleFS.open(PATH, "r");
+    auto file = LittleFS.open(PATH, "r");
     if (!file || file.size() > MAX_SIZE) {
         Serial.println("Config read failed; using defaults");
         return true;
@@ -84,7 +90,7 @@ bool ConfigService::save(const MqttConfig& c) {
     m["topic_prefix"] = c.topic_prefix;
     size_t size = measureJson(doc);
     if (doc.overflowed() || size > MAX_SIZE) return false;
-    File file = LittleFS.open(TEMP, "w");
+    auto file = LittleFS.open(TEMP, "w");
     if (!file) return false;
     size_t written = serializeJson(doc, file);
     file.close();
