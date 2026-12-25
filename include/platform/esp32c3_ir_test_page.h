@@ -7,20 +7,27 @@ static const char C3_IR_TEST_PAGE[] PROGMEM = R"HTML(<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ESP32-C3 IR test</title>
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
 <style>
-body{margin:0;background:#eef2f6;font:16px system-ui,sans-serif;color:#173047}
-main{max-width:480px;margin:24px auto;padding:24px;background:#fff;border-radius:16px;box-sizing:border-box}
-h1{font-size:25px;margin:0 0 8px}h2{font-size:16px;margin:24px 0 10px}
-p{line-height:1.5}.muted{color:#546574;font-size:14px}
+:root{color-scheme:dark}
+.ir-test{max-width:480px;text-align:left}
+.ir-test h1{margin:16px 0 8px}
+.ir-test p{line-height:1.5}
+.ir-test .muted{color:#9ca3af;font-size:14px}
 #buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-button{min-height:48px;border:0;border-radius:8px;background:#2457b9;color:#fff;font:inherit;cursor:pointer}
-button[data-command=on]{background:#21844f}button[data-command=off]{background:#b83c43}
-button:disabled{opacity:.5;cursor:wait}#status{padding:12px;background:#f0f4f8;border-radius:8px}
-a{color:#2457b9} @media(max-width:520px){main{margin:12px}}
+.ir-test button{min-height:48px;font-size:16px}
+.ir-test button[data-command=on]{background:#16a34a}
+.ir-test button[data-command=off]{background:#dc2626}
+.ir-test button[data-command=timer]{background:#2563eb}
+.ir-test #status{padding:12px;background:#111827;color:#e5e7eb;border-radius:12px;margin:16px 0}
+.ir-test a{color:#93c5fd}
+.ir-test nav{display:flex;flex-wrap:wrap;gap:12px 20px;font-size:14px}
+.ir-test a:focus-visible{outline:2px solid #93c5fd;outline-offset:3px}
 </style></head>
-<body><main>
+<body><main class="remote ir-test">
+<nav aria-label="Navigation"><a href="/">Back to remote</a><a href="/settings">Controller details</a></nav>
 <h1>ESP32-C3 IR test</h1>
-<p class="muted">Stage 23.3 &middot; GPIO4 &middot; NEC 32-bit</p>
+<p class="muted">GPIO4 &middot; NEC 32-bit</p>
 <p id="status" role="status" aria-live="polite">Loading commands...</p>
 <div id="buttons"></div>
 <p class="muted">A successful request confirms transmission was requested, not the appliance state. MQTT and OTA are disabled.</p>

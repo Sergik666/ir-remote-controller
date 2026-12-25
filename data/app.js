@@ -41,7 +41,8 @@ const buttons = document.querySelectorAll("[data-command]");
 async function sendCommand(command) {
     try {
         const response = await fetch(`/api/send/${command}`, {
-            method: "POST"
+            method: "POST",
+            headers: { "X-IR-Test-Request": "1" }
         });
 
         if (!response.ok) {

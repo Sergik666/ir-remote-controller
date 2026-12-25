@@ -1,4 +1,4 @@
-// Temporary entry point for stages 23.2 and 23.3. Normal d1 builds do not compile
+// Temporary entry point for stages 23.2 through 23.4. Normal d1 builds do not compile
 // any ESP32-specific code from this file.
 #if defined(IR_REMOTE_C3_STAGE)
 #include <Arduino.h>
@@ -11,7 +11,7 @@
 #include "services/wifi_service.h"
 #if defined(IR_REMOTE_C3_IR_ENABLED)
 #include "services/ir_service.h"
-#include "platform/esp32c3_ir_test_page.h"
+#include "platform/esp32c3_local_web.h"
 #endif
 
 #if !defined(CONFIG_IDF_TARGET_ESP32C3)
@@ -24,7 +24,7 @@ ConfigService config;
 WebServer server(80);
 #if defined(IR_REMOTE_C3_IR_ENABLED)
 constexpr uint16_t IR_SEND_PIN = 4;
-constexpr const char* STAGE = "23.3";
+constexpr const char* STAGE = "23.4";
 IRService ir(IR_SEND_PIN);
 #else
 constexpr const char* STAGE = "23.2";
@@ -60,6 +60,11 @@ void status() {
     doc["ir_enabled"] = false;
 #endif
     doc["ir_receive_enabled"] = false;
+#if defined(IR_REMOTE_C3_IR_ENABLED)
+    doc["local_web_enabled"] = true;
+#else
+    doc["local_web_enabled"] = false;
+#endif
     doc["mqtt_enabled"] = false;
     doc["ota_enabled"] = false;
     String result;
@@ -79,7 +84,7 @@ void setup() {
 #if defined(IR_REMOTE_C3_IR_ENABLED)
     ir.begin();
     Serial.printf("C3 IR TX ready: GPIO%u, NEC; no automatic transmission\n", (unsigned)IR_SEND_PIN);
-    Serial.println("WiFi + LittleFS + local IR test; MQTT, OTA, IR RX disabled");
+    Serial.println("WiFi + LittleFS + local web remote; MQTT, OTA, IR RX disabled");
 #else
     Serial.println("WiFi + LittleFS + read-only diagnostics; IR, MQTT, OTA disabled");
 #endif
@@ -92,35 +97,11 @@ void setup() {
     }
     // Do not act on persisted MQTT or restore settings at this stage.
     wifi.begin();
-    server.on("/", HTTP_GET, status);
     server.on("/api/status", HTTP_GET, status);
 #if defined(IR_REMOTE_C3_IR_ENABLED)
-    const char* headerKeys[] = {"X-IR-Test-Request"};
-    server.collectHeaders(headerKeys, 1);
-    server.on("/ir-test", HTTP_GET, []() {
-        server.sendHeader("Cache-Control", "no-store");
-        server.sendHeader("X-Frame-Options", "DENY");
-        server.send_P(200, "text/html; charset=utf-8", C3_IR_TEST_PAGE);
-    });
-    server.on("/api/commands", HTTP_GET, []() {
-        server.send(200, "application/json", ir.commandsJson());
-    });
-    server.onNotFound([]() {
-        if (server.method() == HTTP_POST && server.uri().startsWith("/api/send/")) {
-            // A custom request header prevents ordinary cross-site form posts.
-            // This diagnostic interface is intended for the trusted LAN only.
-            if (server.header("X-IR-Test-Request") != "1") {
-                server.send(403, "application/json", "{\"error\":\"missing_test_header\"}");
-            } else if (ir.sendCommand(server.uri().substring(10))) {
-                server.send(200, "application/json", "{\"success\":true}");
-            } else {
-                server.send(404, "application/json", "{\"error\":\"unknown_command\"}");
-            }
-        } else {
-            server.send(404, "text/plain", "Not found");
-        }
-    });
+    registerC3LocalWeb(server, ir);
 #else
+    server.on("/", HTTP_GET, status);
     server.onNotFound([]() { server.send(404, "text/plain", "Stage 23.2: diagnostic API only"); });
 #endif
 }
@@ -131,13 +112,17 @@ void loop() {
         if (!httpStarted) {
             server.begin();
             httpStarted = true;
+#if defined(IR_REMOTE_C3_IR_ENABLED)
+            Serial.println("HTTP local remote started");
+#else
             Serial.println("HTTP diagnostics started");
+#endif
             Serial.print("Open http://");
             Serial.println(WiFi.localIP());
 #if defined(IR_REMOTE_C3_IR_ENABLED)
-            Serial.print("IR test: http://");
+            Serial.print("Controller diagnostics: http://");
             Serial.print(WiFi.localIP());
-            Serial.println("/ir-test");
+            Serial.println("/api/status");
 #endif
         }
         server.handleClient();
