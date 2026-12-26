@@ -80,14 +80,29 @@ void saveSettings(WebServer& server, ConfigService& config) {
 }
 }
 
-void registerC3MqttWeb(WebServer& server, ConfigService& config, MqttService& mqtt) {
+void registerC3MqttWeb(WebServer& server, ConfigService& config, MqttService& mqtt
+#if defined(IR_REMOTE_C3_LOCAL_OTA)
+    , OtaService& ota
+#endif
+) {
     // Headers are collected by registerC3LocalWeb, including the IR header.
     server.on("/settings/mqtt", HTTP_GET, [&server]() {
         if (!authorize(server)) return;
         server.send_P(200, "text/html; charset=utf-8", C3_MQTT_PAGE);
     });
     server.on("/api/settings/mqtt", HTTP_GET, [&server,&config]() { getSettings(server,config); });
-    server.on("/api/settings/mqtt", HTTP_POST, [&server,&config]() { saveSettings(server,config); });
+    server.on("/api/settings/mqtt", HTTP_POST, [&server,&config
+#if defined(IR_REMOTE_C3_LOCAL_OTA)
+        ,&ota
+#endif
+    ]() {
+#if defined(IR_REMOTE_C3_LOCAL_OTA)
+        if (ota.active()) {
+            server.send(409, "text/plain", "OTA busy"); return;
+        }
+#endif
+        saveSettings(server,config);
+    });
     server.on("/api/mqtt/status", HTTP_GET, [&server,&config,&mqtt]() {
         const auto& c = config.mqtt();
         JsonDocument doc;

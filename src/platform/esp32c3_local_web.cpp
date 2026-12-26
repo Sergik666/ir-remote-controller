@@ -17,8 +17,9 @@ dt{color:#9ca3af;font-size:13px;margin-top:12px}dd{margin:4px 0;overflow-wrap:an
 </style></head>
 <body><main class="remote"><a href="/">Back to remote</a>
 <h2 style="color:white;font-size:22px">Controller details</h2>
-<p class="note">Read-only diagnostics. OTA and boot restore are not available on this stage.</p>
+<p class="note">Read-only diagnostics. Boot restore is not available on this stage.</p>
 <dl id="details" aria-live="polite"><dt>Status</dt><dd>Loading...</dd></dl>
+<p id="ota-link" hidden><a href="/settings/ota">Firmware / OTA</a></p>
 <p id="mqtt-link" hidden><a href="/settings/mqtt">MQTT settings</a></p>
 <p><a href="/api/status">Raw diagnostics (JSON)</a></p>
 <p><a href="/ir-test">IR test</a></p>
@@ -31,8 +32,9 @@ dt{color:#9ca3af;font-size:13px;margin-top:12px}dd{margin:4px 0;overflow-wrap:an
   if(!response.ok)throw Error('HTTP '+response.status);
   const d=await response.json();
   document.getElementById('mqtt-link').hidden=!d.mqtt_supported;
+  document.getElementById('ota-link').hidden=!d.ota_enabled;
   const fields=[
-   ['Hardware',d.hardware],['Stage',d.stage],['Base firmware',d.base_firmware],
+   ['Hardware',d.hardware],['Stage',d.stage],['Firmware',d.base_firmware],
    ['IP address',d.ip_address],['Wi-Fi signal',d.wifi_rssi+' dBm'],
    ['Free heap',d.free_heap+' B'],['LittleFS',d.littlefs_ready?'Ready':'Unavailable'],
    ['IR transmitter','GPIO'+d.ir_send_gpio],['MQTT',d.mqtt_status??'disabled'],['Uptime',d.uptime+' s']
@@ -53,8 +55,15 @@ void sendPage(WebServer& server, const char* type, const char* content) {
 }
 }
 
-void registerC3LocalWeb(WebServer& server, IRService& ir) {
-#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+void registerC3LocalWeb(WebServer& server, IRService& ir
+#if defined(IR_REMOTE_C3_LOCAL_OTA)
+    , OtaService& ota
+#endif
+) {
+#if defined(IR_REMOTE_C3_LOCAL_OTA)
+    const char* headerKeys[] = {"X-IR-Test-Request", "X-Settings-Request", "Content-Type", "X-Firmware-Size", "X-Firmware-CRC32"};
+    server.collectHeaders(headerKeys, 5);
+#elif defined(IR_REMOTE_C3_MQTT_ENABLED)
     const char* headerKeys[] = {"X-IR-Test-Request", "X-Settings-Request", "Content-Type"};
     server.collectHeaders(headerKeys, 3);
 #else
@@ -94,7 +103,17 @@ void registerC3LocalWeb(WebServer& server, IRService& ir) {
     for (const auto& command : IR_COMMANDS) {
         const char* name = command.name; // static storage in IR_COMMANDS
         const String path = String("/api/send/") + name;
-        server.on(path.c_str(), HTTP_POST, [&server, &ir, name]() {
+        server.on(path.c_str(), HTTP_POST, [&server, &ir, name
+#if defined(IR_REMOTE_C3_LOCAL_OTA)
+            , &ota
+#endif
+        ]() {
+#if defined(IR_REMOTE_C3_LOCAL_OTA)
+            if (ota.active()) {
+                server.send(409, "application/json", "{\"error\":\"ota_busy\"}");
+                return;
+            }
+#endif
             if (server.header("X-IR-Test-Request") != "1") {
                 server.send(403, "application/json", "{\"error\":\"missing_test_header\"}");
                 return;

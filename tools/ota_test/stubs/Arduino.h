@@ -15,6 +15,7 @@ struct ESPClass {
     unsigned getFreeSketchSpace() {return freeSketch;}
     unsigned getFreeHeap() {return heap;}
     unsigned getMaxFreeBlockSize() {return block;}
+    unsigned getMaxAllocHeap() {return block;}
 };
 extern ESPClass ESP;
 struct SerialClass {

@@ -25,11 +25,13 @@ public:
     void begin();
     void loop();
     const char* status();
-#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+    bool canPauseForOta() const { return count_ == 0 && errorCount_ == 0; }
+#else
     bool canPauseForOta() const { return count_ == 0 && errorCount_ == 0 && !restorePending_ && !probe_.busy() && !probe_.pending(); }
+#endif
     bool pauseForOta();
     void resumeAfterOta();
-#endif
     bool isConnected() { return mqtt_.connected(); }
 private:
     ConfigService& config_;

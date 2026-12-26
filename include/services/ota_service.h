@@ -32,6 +32,10 @@ private:
     size_t expected_ = 0, received_ = 0;
     uint32_t crc_ = 0, expectedCrc_ = 0;
     uint8_t tail_ = 0;
+#if defined(IR_REMOTE_C3_LOCAL_OTA)
+    uint8_t imageHeader_[36] = {};
+    size_t headerReceived_ = 0;
+#endif
     unsigned long transferStarted_ = 0, rebootAt_ = 0;
     unsigned long opened_ = 0;
     unsigned lastProgress_ = 101;

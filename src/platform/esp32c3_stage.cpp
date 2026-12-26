@@ -17,6 +17,9 @@
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
 #include "services/mqtt_service.h"
 #include "platform/esp32c3_mqtt_web.h"
+#if defined(IR_REMOTE_C3_LOCAL_OTA)
+#include "platform/esp32c3_ota_web.h"
+#endif
 #endif
 
 #if !defined(CONFIG_IDF_TARGET_ESP32C3)
@@ -31,8 +34,13 @@ WebServer server(80);
 constexpr uint16_t IR_SEND_PIN = 4;
 IRService ir(IR_SEND_PIN);
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
-constexpr const char* STAGE = "23.5";
 MqttService mqtt(config, ir);
+#if defined(IR_REMOTE_C3_LOCAL_OTA)
+constexpr const char* STAGE = "23.6";
+OtaService ota(mqtt);
+#else
+constexpr const char* STAGE = "23.5";
+#endif
 #else
 constexpr const char* STAGE = "23.4";
 #endif
@@ -84,7 +92,15 @@ void status() {
     doc["mqtt_enabled"] = false;
     doc["mqtt_status"] = "disabled";
 #endif
+#if defined(IR_REMOTE_C3_LOCAL_OTA)
+    doc["ota_enabled"] = true;
+    doc["ota_state"] = ota.state();
+    const auto* running = esp_ota_get_running_partition();
+    doc["running_partition"] = running ? running->label : "none";
+    doc["next_ota_partition"] = next ? next->label : "none";
+#else
     doc["ota_enabled"] = false;
+#endif
     String result;
     if (doc.overflowed() || !serializeJson(doc, result)) {
         server.send(503, "text/plain", "Insufficient memory");
@@ -103,7 +119,11 @@ void setup() {
     ir.begin();
     Serial.printf("C3 IR TX ready: GPIO%u, NEC; no automatic transmission\n", (unsigned)IR_SEND_PIN);
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
+#if defined(IR_REMOTE_C3_LOCAL_OTA)
+    Serial.println("WiFi + LittleFS + local web + MQTT TLS + browser OTA; remote OTA, restore, IR RX disabled");
+#else
     Serial.println("WiFi + LittleFS + local web + MQTT TLS; OTA, restore, IR RX disabled");
+#endif
 #else
     Serial.println("WiFi + LittleFS + local web remote; MQTT, OTA, IR RX disabled");
 #endif
@@ -121,9 +141,19 @@ void setup() {
     wifi.begin();
     server.on("/api/status", HTTP_GET, status);
 #if defined(IR_REMOTE_C3_IR_ENABLED)
+#if defined(IR_REMOTE_C3_LOCAL_OTA)
+    registerC3LocalWeb(server, ir, ota);
+#else
     registerC3LocalWeb(server, ir);
+#endif
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
+#if defined(IR_REMOTE_C3_LOCAL_OTA)
+    registerC3MqttWeb(server, config, mqtt, ota);
+    registerC3OtaWeb(server, ota);
+    ota.begin();
+#else
     registerC3MqttWeb(server, config, mqtt);
+#endif
     mqtt.begin();
 #endif
 #else
@@ -154,6 +184,9 @@ void loop() {
         server.handleClient();
     }
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
+#if defined(IR_REMOTE_C3_LOCAL_OTA)
+    ota.loop();
+#endif
     mqtt.loop();
 #endif
     const unsigned long now = millis();

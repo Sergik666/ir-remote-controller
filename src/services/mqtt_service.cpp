@@ -500,7 +500,6 @@ const char* MqttService::status() {
     return attempted_ ? "reconnecting" : "connecting";
 }
 
-#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
 bool MqttService::pauseForOta() {
     if (!canPauseForOta()) return false;
     if (pausedForOta_) return true;
@@ -519,7 +518,6 @@ void MqttService::resumeAfterOta() {
     Serial.println("MQTT resumed after OTA");
 }
 
-#endif
 
 void MqttService::loop() {
     if (pausedForOta_) return;
