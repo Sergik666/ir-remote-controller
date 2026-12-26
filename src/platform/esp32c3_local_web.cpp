@@ -109,7 +109,7 @@ void registerC3LocalWeb(WebServer& server, IRService& ir
 #endif
         ]() {
 #if defined(IR_REMOTE_C3_LOCAL_OTA)
-            if (ota.active()) {
+            if (ota.blocksControl()) {
                 server.send(409, "application/json", "{\"error\":\"ota_busy\"}");
                 return;
             }

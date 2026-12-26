@@ -99,8 +99,8 @@ void status(WebServer& server, OtaService& ota) {
     d["max_block"] = ESP.getMaxAllocHeap();
     d["configured"] = false; // no ArduinoOTA listener
     d["flash_ready"] = ota.flashReady();
-    d["active"] = ota.active();
-    d["state"] = ota.state();
+    d["active"] = ota.blocksControl();
+    d["state"] = ota.blocksControl() && !ota.active() ? "remote_ota_busy" : ota.state();
     d["remaining_s"] = ota.remainingSeconds();
     d["running_partition"] = running ? running->label : "none";
     d["next_partition"] = next ? next->label : "none";

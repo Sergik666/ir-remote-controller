@@ -23,7 +23,7 @@ static const char C3_OTA_PAGE[] PROGMEM = R"OTA(<!doctype html>
 <small>MQTT and IR control pause during the update. After validation the controller reboots automatically. Keep stable power and do not close this page during transfer.</small></section>
 </main><script>
 const el=id=>document.getElementById(id);
-const names={idle:'Closed',password_not_configured:'OTA password not configured',preparing:'Preparing',waiting_upload:'Ready for upload',waiting_web_upload:'Ready for browser upload',invalid_image:'Invalid firmware or checksum',upload_interrupted:'Upload interrupted',uploading:'Uploading',complete:'Complete; rebooting',expired:'Window expired',cancelled:'Cancelled',wifi_lost:'Wi-Fi disconnected',mqtt_busy:'MQTT busy',insufficient_heap:'Not enough free heap',filesystem_rejected:'Filesystem update rejected',upload_error:'Upload failed'};
+const names={remote_ota_busy:'Remote MQTT OTA in progress',idle:'Closed',password_not_configured:'OTA password not configured',preparing:'Preparing',waiting_upload:'Ready for upload',waiting_web_upload:'Ready for browser upload',invalid_image:'Invalid firmware or checksum',upload_interrupted:'Upload interrupted',uploading:'Uploading',complete:'Complete; rebooting',expired:'Window expired',cancelled:'Cancelled',wifi_lost:'Wi-Fi disconnected',mqtt_busy:'MQTT busy',insufficient_heap:'Not enough free heap',filesystem_rejected:'Filesystem update rejected',upload_error:'Upload failed'};
 let busy=false, timer, status;
 const bytes=n=>n.toLocaleString()+' B';
 function render(s){status=s;el('firmware').textContent=s.firmware;el('running_partition').textContent=s.running_partition;el('next_partition').textContent=s.next_partition;
@@ -32,7 +32,7 @@ el('flash_ready').textContent=s.flash_ready?'Pass (current size)':'Insufficient 
 el('state').textContent=names[s.state]||s.state;
 el('remaining').textContent=s.active?'Time to start: '+s.remaining_s+' s':'';
 controls();}
-function controls(){el('cancel').disabled=busy||!status||!status.active;el('refresh').disabled=busy;el('file').disabled=busy;
+function controls(){el('cancel').disabled=busy||!status||!status.active||status.state==='remote_ota_busy';el('refresh').disabled=busy;el('file').disabled=busy;
 const f=el('file').files[0];el('webUpdate').disabled=busy||!status||!status.flash_ready||status.active||!f||!f.name.endsWith('.bin')||f.size<4096||f.size>status.ota_free;}
 async function run(action){if(busy)return;busy=true;clearTimeout(timer);controls();try{
 if(action){const r=await fetch('/api/settings/ota/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Settings-Request':'1'},body:'{}'});if(!r.ok)throw Error(await r.text());}

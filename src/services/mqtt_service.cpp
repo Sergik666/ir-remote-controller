@@ -126,6 +126,8 @@ void MqttService::disconnect(bool graceful) {
 #if !defined(IR_REMOTE_C3_MQTT_ENABLED)
     restorePending_ = false;
     probe_.reset();
+#elif defined(IR_REMOTE_C3_REMOTE_OTA)
+    probe_.reset();
 #endif
     logQueueStats();
     logHeap("after stop");
@@ -136,7 +138,13 @@ bool MqttService::publishOnline() {
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
     doc["hardware"] = "ESP32-C3 SuperMini";
     doc["platform"] = "ESP32-C3";
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+    doc["stage"] = "23.7";
+#elif defined(IR_REMOTE_C3_LOCAL_OTA)
+    doc["stage"] = "23.6";
+#else
     doc["stage"] = "23.5";
+#endif
 #else
     doc["hardware"] = "Wemos D1 R1";
     doc["platform"] = "ESP8266";
@@ -152,9 +160,15 @@ bool MqttService::publishOnline() {
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
     capabilities["restore_plan"] = false;
     capabilities["restore_admin"] = false;
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+    capabilities["remote_ota_mqtt_probe"] = true;
+    capabilities["remote_ota_mqtt_group"] = true;
+    capabilities["remote_ota_mqtt_install"] = true;
+#else
     capabilities["remote_ota_mqtt_probe"] = false;
     capabilities["remote_ota_mqtt_group"] = false;
     capabilities["remote_ota_mqtt_install"] = false;
+#endif
 #else
     capabilities["restore_plan"] = true;
     capabilities["restore_admin"] = true;
@@ -175,14 +189,18 @@ void MqttService::handleMessage(String& topic, String& payload) {
         topic.length() != active_.topic_prefix.length() + 7 ||
         !topic.endsWith("command")) return;
     if (payload.length() && payload[0] == '!') {
-#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+#if defined(IR_REMOTE_C3_MQTT_ENABLED) && !defined(IR_REMOTE_C3_REMOTE_OTA)
         // Stage 23.5 does not receive or stage firmware.
         Serial.println("MQTT OTA request ignored: unsupported on this stage");
 #else
         const bool wasActive = probe_.active();
         const uint32_t before = probe_.received();
         probe_.receive(payload.c_str(), payload.length(), millis(),
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+            !count_ && !errorCount_ && !pausedForOta_);
+#else
             !count_ && !errorCount_ && !restorePending_ && !pausedForOta_);
+#endif
         if (!wasActive && probe_.active()) {
             Serial.printf("MQTT OTA %s started; heap=%u\n", probe_.installing() ? "install" : "test", ESP.getFreeHeap());
         } else if (wasActive && !probe_.active()) {
@@ -246,7 +264,7 @@ void MqttService::handleMessage(String& topic, String& payload) {
     ++count_;
     ++accepted_;
     Serial.printf("MQTT queued id=%s depth=%u\n", cmd.id, static_cast<unsigned>(count_));
-#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED) || defined(IR_REMOTE_C3_REMOTE_OTA)
     if (probe_.busy()) { cmd.reply = Reply::ProbeBusy; return; }
 #endif
     const char* action = doc["action"].as<const char*>();
@@ -521,7 +539,7 @@ void MqttService::resumeAfterOta() {
 
 void MqttService::loop() {
     if (pausedForOta_) return;
-#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED) || defined(IR_REMOTE_C3_REMOTE_OTA)
     probe_.expire(millis());
 #endif
     const auto& c = config_.mqtt();
@@ -567,7 +585,7 @@ void MqttService::loop() {
         PERF_REPORT(loopStarted, "mqtt.client.loop", false);
         IR_PERF_START(replyStarted);
         bool replyOk = loopOk;
-#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+#if defined(IR_REMOTE_C3_MQTT_ENABLED) && !defined(IR_REMOTE_C3_REMOTE_OTA)
         if (loopOk) replyOk = publishReply();
         PERF_REPORT(replyStarted, "mqtt.publishReply", false);
 #else

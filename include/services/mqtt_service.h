@@ -10,6 +10,9 @@
 #include <MQTT.h>
 #include "services/config_service.h"
 #include "services/ir_service.h"
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+#include "platform/esp32c3_mqtt_ota_writer.h"
+#endif
 #if !defined(IR_REMOTE_C3_MQTT_ENABLED)
 #include "services/restore_service.h"
 #include "services/mqtt_ota_probe.h"
@@ -26,7 +29,12 @@ public:
     void loop();
     const char* status();
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+    bool remoteOtaBusy() const { return probe_.busy() || probe_.pending(); }
+    bool canPauseForOta() const { return count_ == 0 && errorCount_ == 0 && !remoteOtaBusy(); }
+#else
     bool canPauseForOta() const { return count_ == 0 && errorCount_ == 0; }
+#endif
 #else
     bool canPauseForOta() const { return count_ == 0 && errorCount_ == 0 && !restorePending_ && !probe_.busy() && !probe_.pending(); }
 #endif
@@ -40,6 +48,10 @@ private:
     MqttConfig active_;
     WiFiClientSecure transport_;
     MQTTClient mqtt_{1024};
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+    C3MqttOtaWriter writer_;
+    MqttOtaProbe probe_{&writer_};
+#endif
 #else
     RestoreService& restore_;
     RestorePlan pendingRestore_;

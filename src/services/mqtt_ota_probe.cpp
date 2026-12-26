@@ -44,10 +44,23 @@ bool MqttOtaProbe::append(const char* data,size_t n,uint32_t now) {
             writer_->cancel(); active_=false; verified_=false; return false;
         }
     }
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+    if (mbedtls_sha256_update_ret(&hash_,bytes,len) != 0) {
+        if (install_) writer_->cancel();
+        active_=verified_=false; return false;
+    }
+    received_+=len; touched_=now;
+#else
     br_sha256_update(&hash_,bytes,len); received_+=len; touched_=now;
+#endif
     if(received_==size_) {
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+        uint8_t actual[32];
+        active_=false; verified_=mbedtls_sha256_finish_ret(&hash_,actual)==0 && memcmp(actual,expected_,32)==0;
+#else
         uint8_t actual[32]; br_sha256_out(&hash_,actual);
         active_=false; verified_=memcmp(actual,expected_,32)==0;
+#endif
         if (install_ && !verified_) writer_->cancel();
     }
     return true;
@@ -72,14 +85,23 @@ void MqttOtaProbe::receive(const char* p,size_t n,uint32_t now,bool allowed) {
     if(action_=='B'||action_=='I') {
         if(!allowed||busy()||n!=106||!hex(p+34,72)) return;
         const uint32_t size=number(p+34);
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+        if(size<4096||size>MAX_IMAGE) return;
+        if (mbedtls_sha256_starts_ret(&hash_,0) != 0) return;
+#else
         if(size<4096||size>1044464) return;
+#endif
         const bool installing=action_=='I';
         if (installing && (!writer_ || !writer_->begin(size))) return;
         install_=installing;
         memcpy(job_,p+2,32); job_[32]=0;
         for(size_t i=0;i<32;++i) expected_[i]=(digit(p[42+i*2])<<4)|digit(p[43+i*2]);
         size_=size; received_=replyReceived_=0; touched_=now; active_=true; verified_=false;
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+        success_=true; return;
+#else
         br_sha256_init(&hash_); success_=true; return;
+#endif
     }
     if(action_=='C') {
         if (n!=66 || !job_[0] || memcmp(job_,p+34,32) ||

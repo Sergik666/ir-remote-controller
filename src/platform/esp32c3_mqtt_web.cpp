@@ -97,7 +97,7 @@ void registerC3MqttWeb(WebServer& server, ConfigService& config, MqttService& mq
 #endif
     ]() {
 #if defined(IR_REMOTE_C3_LOCAL_OTA)
-        if (ota.active()) {
+        if (ota.blocksControl()) {
             server.send(409, "text/plain", "OTA busy"); return;
         }
 #endif

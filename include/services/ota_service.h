@@ -16,6 +16,11 @@ public:
     bool webMode() const { return webMode_; }
     void requestCancel();
     bool active() const { return pending_ || listening_; }
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+    bool blocksControl() const { return active() || mqtt_.remoteOtaBusy(); }
+#else
+    bool blocksControl() const { return active(); }
+#endif
     bool configured() const;
     bool flashReady() const;
     unsigned remainingSeconds() const;

@@ -3,7 +3,11 @@
 #include <stddef.h>
 #include <string.h>
 #include <stdio.h>
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+#include <mbedtls/sha256.h>
+#else
 #include <bearssl/bearssl.h>
+#endif
 
 // An optional writer stages U_FLASH only; no filesystem updates.
 struct MqttOtaWriter {
@@ -17,7 +21,15 @@ struct MqttOtaWriter {
 class MqttOtaProbe {
 public:
     static constexpr size_t BLOCK = 240;
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+    static constexpr uint32_t MAX_IMAGE = 1310720;
+    explicit MqttOtaProbe(MqttOtaWriter* writer = nullptr) : writer_(writer) { mbedtls_sha256_init(&hash_); }
+    ~MqttOtaProbe() { mbedtls_sha256_free(&hash_); }
+    MqttOtaProbe(const MqttOtaProbe&) = delete;
+    MqttOtaProbe& operator=(const MqttOtaProbe&) = delete;
+#else
     explicit MqttOtaProbe(MqttOtaWriter* writer = nullptr) : writer_(writer) {}
+#endif
     bool busy() const { return active_ || (install_ && verified_) || reboot_; }
     bool rebootRequested() const { return reboot_; }
     bool installing() const { return install_; }
@@ -45,5 +57,9 @@ private:
     char job_[33] = {}, lastId_[33] = {};
     uint32_t size_ = 0, received_ = 0, touched_ = 0;
     uint8_t expected_[32] = {};
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+    mbedtls_sha256_context hash_;
+#else
     br_sha256_context hash_;
+#endif
 };

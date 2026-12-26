@@ -1,4 +1,4 @@
-// Temporary entry point for stages 23.2 through 23.5. Normal d1 builds do not compile
+// Temporary entry point for stages 23.2 through 23.7. Normal d1 builds do not compile
 // any ESP32-specific code from this file.
 #if defined(IR_REMOTE_C3_STAGE)
 #include <Arduino.h>
@@ -36,7 +36,11 @@ IRService ir(IR_SEND_PIN);
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
 MqttService mqtt(config, ir);
 #if defined(IR_REMOTE_C3_LOCAL_OTA)
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+constexpr const char* STAGE = "23.7";
+#else
 constexpr const char* STAGE = "23.6";
+#endif
 OtaService ota(mqtt);
 #else
 constexpr const char* STAGE = "23.5";
@@ -95,6 +99,10 @@ void status() {
 #if defined(IR_REMOTE_C3_LOCAL_OTA)
     doc["ota_enabled"] = true;
     doc["ota_state"] = ota.state();
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+    doc["remote_ota_enabled"] = true;
+    doc["remote_ota_busy"] = mqtt.remoteOtaBusy();
+#endif
     const auto* running = esp_ota_get_running_partition();
     doc["running_partition"] = running ? running->label : "none";
     doc["next_ota_partition"] = next ? next->label : "none";
@@ -120,7 +128,11 @@ void setup() {
     Serial.printf("C3 IR TX ready: GPIO%u, NEC; no automatic transmission\n", (unsigned)IR_SEND_PIN);
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
 #if defined(IR_REMOTE_C3_LOCAL_OTA)
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+    Serial.println("WiFi + LittleFS + local web + MQTT TLS + browser/MQTT OTA; restore, IR RX disabled");
+#else
     Serial.println("WiFi + LittleFS + local web + MQTT TLS + browser OTA; remote OTA, restore, IR RX disabled");
+#endif
 #else
     Serial.println("WiFi + LittleFS + local web + MQTT TLS; OTA, restore, IR RX disabled");
 #endif
@@ -137,7 +149,7 @@ void setup() {
     } else {
         Serial.println("LittleFS unavailable; no automatic format; continuing");
     }
-    // No boot restore or OTA at this stage.
+    // No boot restore at this stage.
     wifi.begin();
     server.on("/api/status", HTTP_GET, status);
 #if defined(IR_REMOTE_C3_IR_ENABLED)
