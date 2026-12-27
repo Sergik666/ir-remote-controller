@@ -13,14 +13,16 @@
 #if defined(IR_REMOTE_C3_REMOTE_OTA)
 #include "platform/esp32c3_mqtt_ota_writer.h"
 #endif
-#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED) || defined(IR_REMOTE_C3_RESTORE_ENABLED)
 #include "services/restore_service.h"
+#endif
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
 #include "services/mqtt_ota_probe.h"
 #endif
 
 class MqttService {
 public:
-#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+#if defined(IR_REMOTE_C3_MQTT_ENABLED) && !defined(IR_REMOTE_C3_RESTORE_ENABLED)
     MqttService(ConfigService& config, IRService& ir) : config_(config), ir_(ir) {}
 #else
     MqttService(ConfigService& config, IRService& ir, RestoreService& restore) : config_(config), ir_(ir), restore_(restore) {}
@@ -31,7 +33,11 @@ public:
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
 #if defined(IR_REMOTE_C3_REMOTE_OTA)
     bool remoteOtaBusy() const { return probe_.busy() || probe_.pending(); }
+#if defined(IR_REMOTE_C3_RESTORE_ENABLED)
+    bool canPauseForOta() const { return count_ == 0 && errorCount_ == 0 && !restorePending_ && !restore_.busy() && !remoteOtaBusy(); }
+#else
     bool canPauseForOta() const { return count_ == 0 && errorCount_ == 0 && !remoteOtaBusy(); }
+#endif
 #else
     bool canPauseForOta() const { return count_ == 0 && errorCount_ == 0; }
 #endif
@@ -44,6 +50,11 @@ public:
 private:
     ConfigService& config_;
     IRService& ir_;
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED) || defined(IR_REMOTE_C3_RESTORE_ENABLED)
+    RestoreService& restore_;
+    RestorePlan pendingRestore_;
+    bool restorePending_ = false;
+#endif
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
     MqttConfig active_;
     WiFiClientSecure transport_;
@@ -53,9 +64,6 @@ private:
     MqttOtaProbe probe_{&writer_};
 #endif
 #else
-    RestoreService& restore_;
-    RestorePlan pendingRestore_;
-    bool restorePending_ = false;
     MqttConfig active_;
     BearSSL::WiFiClientSecure transport_;
     MQTTClient mqtt_{512};

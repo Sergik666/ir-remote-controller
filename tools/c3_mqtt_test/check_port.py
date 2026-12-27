@@ -7,13 +7,18 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 
-def preprocess(source, c3=False, remote=False):
+def preprocess(source, c3=False, remote=False, restore=False, stage=False):
     source = re.sub(r'^\s*#\s*(include|pragma)\b.*$', '', source, flags=re.M)
     args = ['cpp', '-P', '-x', 'c++']
     if c3:
         args.append('-DIR_REMOTE_C3_MQTT_ENABLED=1')
     if remote:
         args.append('-DIR_REMOTE_C3_REMOTE_OTA=1')
+    if restore:
+        args.append('-DIR_REMOTE_C3_RESTORE_ENABLED=1')
+    if stage:
+        args.extend(['-DIR_REMOTE_C3_STAGE=1','-DIR_REMOTE_C3_IR_ENABLED=1',
+                     '-DIR_REMOTE_C3_LOCAL_OTA=1','-DCONFIG_IDF_TARGET_ESP32C3=1'])
     return subprocess.check_output(args, input=source.encode()).decode()
 
 parser = argparse.ArgumentParser()
@@ -57,3 +62,34 @@ assert '!remoteOtaBusy()' in remote_header
 assert 'probe_.receive' in remote_cpp and 'probe_.rebootRequested()' in remote_cpp
 assert 'probe_.reset()' in remote_cpp
 print('C3 remote OTA compile-time isolation and capabilities passed')
+
+# Stage 23.9: existing C3 23.8, stage 23.5 and ESP8266 branches still
+# exist. Only the explicit new C3 feature flag adds restore support.
+restore_header = preprocess((ROOT / files[0]).read_text(), True, True, True)
+restore_cpp = preprocess((ROOT / files[1]).read_text(), True, True, True)
+for forbidden in ('BearSSL', 'os_random', 'getLastSSLError', 'FlashWriter::'):
+    assert forbidden not in restore_header + restore_cpp, forbidden
+for capability in ('restore_plan', 'restore_admin', 'remote_ota_mqtt_fast_v1'):
+    assert f'capabilities["{capability}"] = true' in restore_cpp
+for action in ('get_restore', 'save_restore', 'configure_restore', 'clear_restore'):
+    assert f'"{action}"' in restore_cpp
+assert 'restore_.saveSteps(plan)' in restore_cpp
+assert 'restore_.configure' in restore_cpp
+assert 'restore_.clear()' in restore_cpp
+assert '!restorePending_ && !restore_.busy() && !remoteOtaBusy()' in restore_header
+assert '!restorePending_ && !restore_.busy() && !pausedForOta_' in restore_cpp
+assert 'restorePending_ = false;' in restore_cpp
+stage_cpp = preprocess((ROOT / 'src/platform/esp32c3_stage.cpp').read_text(), True, True, True, True)
+setup = stage_cpp.split('void setup() {', 1)[1].split('void loop() {', 1)[0]
+tokens = ('ir.begin();', 'config.begin();', 'restore.begin(fsReady);',
+          'while (restore.busy())', 'restore.loop();', 'delay(1);',
+          'wifi.begin();', 'registerC3RestoreWeb(server, restore, ota);', 'mqtt.begin();')
+positions = [setup.index(t) for t in tokens]
+assert positions == sorted(positions), positions
+assert 'restore.loop()' not in stage_cpp.split('void loop() {', 1)[1]
+web = (ROOT / 'src/platform/esp32c3_restore_web.cpp').read_text()
+assert web.count('if (!authorize(server)) return;') == 3
+assert 'if (ota.blocksControl())' in web
+assert 'server.header("X-Settings-Request") != "1"' in web
+assert 'RestoreService::valid(plan)' in web
+print('C3 restore: capability gates, MQTT lifecycle, offline boot order and HTTP guards checked')

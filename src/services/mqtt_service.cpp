@@ -127,6 +127,9 @@ void MqttService::disconnect(bool graceful) {
     restorePending_ = false;
     probe_.reset();
 #elif defined(IR_REMOTE_C3_REMOTE_OTA)
+#if defined(IR_REMOTE_C3_RESTORE_ENABLED)
+    restorePending_ = false;
+#endif
     probe_.reset();
 #endif
     logQueueStats();
@@ -138,7 +141,9 @@ bool MqttService::publishOnline() {
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
     doc["hardware"] = "ESP32-C3 SuperMini";
     doc["platform"] = "ESP32-C3";
-#if defined(IR_REMOTE_C3_REMOTE_OTA)
+#if defined(IR_REMOTE_C3_RESTORE_ENABLED)
+    doc["stage"] = "23.9";
+#elif defined(IR_REMOTE_C3_REMOTE_OTA)
     doc["stage"] = "23.8";
 #elif defined(IR_REMOTE_C3_LOCAL_OTA)
     doc["stage"] = "23.6";
@@ -158,8 +163,13 @@ bool MqttService::publishOnline() {
     capabilities["ir_send"] = true;
     capabilities["ir_receive"] = false;
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
+#if defined(IR_REMOTE_C3_RESTORE_ENABLED)
+    capabilities["restore_plan"] = true;
+    capabilities["restore_admin"] = true;
+#else
     capabilities["restore_plan"] = false;
     capabilities["restore_admin"] = false;
+#endif
 #if defined(IR_REMOTE_C3_REMOTE_OTA)
     capabilities["remote_ota_mqtt_probe"] = true;
     capabilities["remote_ota_mqtt_group"] = true;
@@ -197,7 +207,9 @@ void MqttService::handleMessage(String& topic, String& payload) {
         const bool wasActive = probe_.active();
         const uint32_t before = probe_.received();
         probe_.receive(payload.c_str(), payload.length(), millis(),
-#if defined(IR_REMOTE_C3_REMOTE_OTA)
+#if defined(IR_REMOTE_C3_RESTORE_ENABLED)
+            !count_ && !errorCount_ && !restorePending_ && !restore_.busy() && !pausedForOta_);
+#elif defined(IR_REMOTE_C3_REMOTE_OTA)
             !count_ && !errorCount_ && !pausedForOta_);
 #else
             !count_ && !errorCount_ && !restorePending_ && !pausedForOta_);
@@ -275,7 +287,7 @@ void MqttService::handleMessage(String& topic, String& payload) {
     const char* action = doc["action"].as<const char*>();
     if (!action) { cmd.reply = Reply::InvalidAction; return; }
     if (strcmp(action, "ping") == 0) { cmd.reply = Reply::Pong; return; }
-#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED) || defined(IR_REMOTE_C3_RESTORE_ENABLED)
     if (strcmp(action, "get_restore") == 0 || strcmp(action, "clear_restore") == 0) {
         if (doc.size() != 2) { cmd.reply = Reply::InvalidRestore; return; }
         cmd.reply = strcmp(action, "get_restore") == 0 ? Reply::GetRestore : Reply::ClearRestore;
@@ -342,7 +354,7 @@ bool MqttService::publishReply() {
     head_ = (head_ + 1) % MQTT_COMMAND_QUEUE_SIZE;
     --count_;
     const Reply reply = cmd.reply;
-#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED) || defined(IR_REMOTE_C3_RESTORE_ENABLED)
     char encoded[RESTORE_MAX_STEPS * 12 + 1] = {};
 #endif
     Serial.printf("MQTT processing id=%s wait=%lu ms depth=%u\n", cmd.id,
@@ -386,7 +398,7 @@ bool MqttService::publishReply() {
             doc["action"] = "send_ir";
             doc["duplicate"] = duplicate;
         }
-#if !defined(IR_REMOTE_C3_MQTT_ENABLED)
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED) || defined(IR_REMOTE_C3_RESTORE_ENABLED)
     } else if (reply == Reply::SaveRestore) {
         const RestorePlan plan = pendingRestore_;
         restorePending_ = false;

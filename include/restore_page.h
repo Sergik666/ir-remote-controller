@@ -4,8 +4,20 @@ const char RESTORE_PAGE[] PROGMEM = R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light"><title>Restore on boot</title><style>
 *{box-sizing:border-box}body{margin:0;background:#f1f5f9;color:#172033;font:15px system-ui,sans-serif}main{max-width:680px;margin:auto;padding:24px 16px}a{color:#2563eb}h1{margin:16px 0}h2{font-size:17px;margin:0 0 12px}.card{background:white;border:1px solid #dce4ed;border-radius:14px;padding:18px;margin:14px 0}p{line-height:1.5}.muted{color:#64748b;font-size:13px}label{display:block;font-weight:600;font-size:13px;margin:10px 0}input:not([type=checkbox]){width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;display:block;margin-top:5px}input[type=checkbox]{margin-right:8px}button{font:600 14px system-ui;border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:10px 14px;color:#334155;cursor:pointer}button:disabled{opacity:.5;cursor:default}#save{background:#2563eb;color:white;border-color:#2563eb}#steps{display:grid;gap:8px}.step{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:end;border-top:1px solid #e2e8f0;padding-top:8px}.step button{margin-bottom:10px}.actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.notice{border:1px solid #f4d49b;background:#fff7e6;color:#805510;padding:12px;border-radius:8px}.status{padding:12px;background:#e2e8f0;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}.status:empty{display:none}#result[data-kind=error]{color:#991b1b;background:#fee2e2}#result[data-kind=ok]{color:#166534;background:#dcfce7}.step input{min-width:0}@media(max-width:380px){.step{grid-template-columns:1fr 1fr}.step button{grid-column:span 2}}
-</style></head><body><main>
-<a href="/settings">&larr; MQTT settings</a><h1>Restore on boot</h1>
+)HTML"
+#if defined(IR_REMOTE_C3_RESTORE_ENABLED)
+R"HTML(
+:root{color-scheme:dark}body{background:#121827;color:#eef2f7}.card{background:#1c2836;border-color:#334155}.muted{color:#a4b2c5}a{color:#93c5fd}input:not([type=checkbox]),button{background:#263447;border-color:#46566b;color:#eef2f7}.step{border-top-color:#334155}.notice{background:#3b3222;border-color:#735a30;color:#fcd89a}.status{background:#121827;color:#e2e8f0}#result[data-kind=error]{background:#492c35;color:#fecdd3}#result[data-kind=ok]{background:#193e34;color:#86efac}
+)HTML"
+#endif
+R"HTML(</style></head><body><main>
+<a href="/settings">&larr; )HTML"
+#if defined(IR_REMOTE_C3_RESTORE_ENABLED)
+R"HTML(Controller details)HTML"
+#else
+R"HTML(MQTT settings)HTML"
+#endif
+R"HTML(</a><h1>Restore on boot</h1>
 <p class="notice">The cloud user remote synchronizes its last successful action here. Enable restore here or in server diagnostics to replay the plan after power-up even without Wi-Fi. Diagnostic and local web IR commands do not change this plan. Refresh the page to load the latest saved steps.</p>
 <section class="card"><h2>Last boot</h2><p id="boot" class="status">Loading…</p><button type="button" id="refresh">Refresh status</button></section>
 <form id="form">

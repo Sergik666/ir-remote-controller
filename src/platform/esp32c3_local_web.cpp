@@ -17,8 +17,9 @@ dt{color:#9ca3af;font-size:13px;margin-top:12px}dd{margin:4px 0;overflow-wrap:an
 </style></head>
 <body><main class="remote"><a href="/">Back to remote</a>
 <h2 style="color:white;font-size:22px">Controller details</h2>
-<p class="note">Read-only diagnostics. Boot restore is not available on this stage.</p>
+<p class="note" id="stage-note">Read-only diagnostics.</p>
 <dl id="details" aria-live="polite"><dt>Status</dt><dd>Loading...</dd></dl>
+<p id="restore-link" hidden><a href="/settings/restore">Restore on boot</a></p>
 <p id="ota-link" hidden><a href="/settings/ota">Firmware / OTA</a></p>
 <p id="mqtt-link" hidden><a href="/settings/mqtt">MQTT settings</a></p>
 <p><a href="/api/status">Raw diagnostics (JSON)</a></p>
@@ -32,6 +33,8 @@ dt{color:#9ca3af;font-size:13px;margin-top:12px}dd{margin:4px 0;overflow-wrap:an
   if(!response.ok)throw Error('HTTP '+response.status);
   const d=await response.json();
   document.getElementById('mqtt-link').hidden=!d.mqtt_supported;
+  document.getElementById('restore-link').hidden=!d.restore_supported;
+  document.getElementById('stage-note').textContent=d.restore_supported?'Read-only diagnostics. Restore settings are available below.':'Read-only diagnostics. Boot restore is not available on this stage.';
   document.getElementById('ota-link').hidden=!d.ota_enabled;
   const fields=[
    ['Hardware',d.hardware],['Stage',d.stage],['Firmware',d.base_firmware],
@@ -39,6 +42,7 @@ dt{color:#9ca3af;font-size:13px;margin-top:12px}dd{margin:4px 0;overflow-wrap:an
    ['Free heap',d.free_heap+' B'],['LittleFS',d.littlefs_ready?'Ready':'Unavailable'],
    ['IR transmitter','GPIO'+d.ir_send_gpio],['MQTT',d.mqtt_status??'disabled'],['Uptime',d.uptime+' s']
   ];
+  if(d.restore_supported)fields.push(['Restore on boot',d.restore_enabled?'Enabled':'Disabled'],['Last boot',d.restore_boot_status]);
   details.replaceChildren();
   for(const [label,value] of fields){
    const dt=document.createElement('dt'),dd=document.createElement('dd');

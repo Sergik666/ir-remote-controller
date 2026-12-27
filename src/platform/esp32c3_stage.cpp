@@ -1,4 +1,4 @@
-// Temporary entry point for stages 23.2 through 23.8. Normal d1 builds do not compile
+// Temporary entry point for stages 23.2 through 23.9. Normal d1 builds do not compile
 // any ESP32-specific code from this file.
 #if defined(IR_REMOTE_C3_STAGE)
 #include <Arduino.h>
@@ -19,6 +19,9 @@
 #include "platform/esp32c3_mqtt_web.h"
 #if defined(IR_REMOTE_C3_LOCAL_OTA)
 #include "platform/esp32c3_ota_web.h"
+#if defined(IR_REMOTE_C3_RESTORE_ENABLED)
+#include "platform/esp32c3_restore_web.h"
+#endif
 #endif
 #endif
 
@@ -34,9 +37,16 @@ WebServer server(80);
 constexpr uint16_t IR_SEND_PIN = 4;
 IRService ir(IR_SEND_PIN);
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
+#if defined(IR_REMOTE_C3_RESTORE_ENABLED)
+RestoreService restore(ir);
+MqttService mqtt(config, ir, restore);
+#else
 MqttService mqtt(config, ir);
+#endif
 #if defined(IR_REMOTE_C3_LOCAL_OTA)
-#if defined(IR_REMOTE_C3_REMOTE_OTA)
+#if defined(IR_REMOTE_C3_RESTORE_ENABLED)
+constexpr const char* STAGE = "23.9";
+#elif defined(IR_REMOTE_C3_REMOTE_OTA)
 constexpr const char* STAGE = "23.8";
 #else
 constexpr const char* STAGE = "23.6";
@@ -82,6 +92,14 @@ void status() {
     doc["ir_enabled"] = false;
 #endif
     doc["ir_receive_enabled"] = false;
+#if defined(IR_REMOTE_C3_RESTORE_ENABLED)
+    doc["restore_supported"] = true;
+    doc["restore_enabled"] = restore.plan().enabled;
+    doc["restore_boot_status"] = restore.bootStatus();
+    doc["restore_steps_sent"] = restore.sent();
+#else
+    doc["restore_supported"] = false;
+#endif
 #if defined(IR_REMOTE_C3_IR_ENABLED)
     doc["local_web_enabled"] = true;
 #else
@@ -125,10 +143,16 @@ void setup() {
     Serial.printf("\nIR Remote Controller - ESP32-C3 stage %s (base %s)\n", STAGE, FIRMWARE_VERSION);
 #if defined(IR_REMOTE_C3_IR_ENABLED)
     ir.begin();
+#if defined(IR_REMOTE_C3_RESTORE_ENABLED)
+    Serial.printf("C3 IR TX ready: GPIO%u, NEC\n", (unsigned)IR_SEND_PIN);
+#else
     Serial.printf("C3 IR TX ready: GPIO%u, NEC; no automatic transmission\n", (unsigned)IR_SEND_PIN);
+#endif
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
 #if defined(IR_REMOTE_C3_LOCAL_OTA)
-#if defined(IR_REMOTE_C3_REMOTE_OTA)
+#if defined(IR_REMOTE_C3_RESTORE_ENABLED)
+    Serial.println("WiFi + LittleFS + local web + MQTT TLS + browser/MQTT OTA + boot restore; IR RX disabled");
+#elif defined(IR_REMOTE_C3_REMOTE_OTA)
     Serial.println("WiFi + LittleFS + local web + MQTT TLS + browser/MQTT OTA; restore, IR RX disabled");
 #else
     Serial.println("WiFi + LittleFS + local web + MQTT TLS + browser OTA; remote OTA, restore, IR RX disabled");
@@ -149,7 +173,18 @@ void setup() {
     } else {
         Serial.println("LittleFS unavailable; no automatic format; continuing");
     }
-    // No boot restore at this stage.
+#if defined(IR_REMOTE_C3_RESTORE_ENABLED)
+    // Same bounded, yielding offline replay as D1: no network startup
+    // until saved IR steps finish. Missing/invalid/disabled plans skip it.
+    restore.begin(fsReady);
+    if (restore.busy()) {
+        Serial.println("RESTORE network startup deferred");
+        while (restore.busy()) {
+            restore.loop();
+            delay(1);
+        }
+    }
+#endif
     wifi.begin();
     server.on("/api/status", HTTP_GET, status);
 #if defined(IR_REMOTE_C3_IR_ENABLED)
@@ -162,6 +197,9 @@ void setup() {
 #if defined(IR_REMOTE_C3_LOCAL_OTA)
     registerC3MqttWeb(server, config, mqtt, ota);
     registerC3OtaWeb(server, ota);
+#if defined(IR_REMOTE_C3_RESTORE_ENABLED)
+    registerC3RestoreWeb(server, restore, ota);
+#endif
     ota.begin();
 #else
     registerC3MqttWeb(server, config, mqtt);
