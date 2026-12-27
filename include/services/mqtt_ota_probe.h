@@ -23,6 +23,7 @@ public:
     static constexpr size_t BLOCK = 240;
 #if defined(IR_REMOTE_C3_REMOTE_OTA)
     static constexpr uint32_t MAX_IMAGE = 1310720;
+    static constexpr size_t FAST_BLOCK = 600;
     explicit MqttOtaProbe(MqttOtaWriter* writer = nullptr) : writer_(writer) { mbedtls_sha256_init(&hash_); }
     ~MqttOtaProbe() { mbedtls_sha256_free(&hash_); }
     MqttOtaProbe(const MqttOtaProbe&) = delete;
@@ -58,6 +59,7 @@ private:
     uint32_t size_ = 0, received_ = 0, touched_ = 0;
     uint8_t expected_[32] = {};
 #if defined(IR_REMOTE_C3_REMOTE_OTA)
+    size_t block_ = BLOCK;
     mbedtls_sha256_context hash_;
 #else
     br_sha256_context hash_;

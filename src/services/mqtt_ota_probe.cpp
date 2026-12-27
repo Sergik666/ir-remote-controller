@@ -9,8 +9,8 @@ int b64(char c) {
     if(c>='0'&&c<='9') return c-'0'+52;
     return c=='+'?62:c=='/'?63:-1;
 }
-size_t decode(const char* p,size_t n,uint8_t* out) {
-    if(!n||n%4||n>320) return 0;
+size_t decode(const char* p,size_t n,uint8_t* out,size_t capacity) {
+    if(!n||n%4||n>4*(capacity/3)) return 0;
     size_t k=0;
     for(size_t i=0;i<n;i+=4) {
         int a=b64(p[i]),b=b64(p[i+1]),c=b64(p[i+2]),d=b64(p[i+3]);
@@ -30,10 +30,16 @@ size_t decode(const char* p,size_t n,uint8_t* out) {
 }
 }
 bool MqttOtaProbe::append(const char* data,size_t n,uint32_t now) {
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+    uint8_t bytes[FAST_BLOCK];
+    const size_t block = block_;
+#else
     uint8_t bytes[BLOCK];
-    const size_t len=decode(data,n,bytes);
+    const size_t block = BLOCK;
+#endif
+    const size_t len=decode(data,n,bytes,block);
     const uint32_t remaining=size_-received_;
-    if(!len || len!=(remaining>BLOCK?BLOCK:remaining)) return false;
+    if(!len || len!=(remaining>block?block:remaining)) return false;
     if (install_) {
         // Keep one byte unwritten until explicit commit. Even if cancel()
         // calls Update.end(false), the incomplete updater cannot activate.
@@ -71,7 +77,12 @@ void MqttOtaProbe::receive(const char* p,size_t n,uint32_t now,bool allowed) {
     // Group data has no individual acknowledgement. Only the next contiguous
     // block updates the hash. Later blocks and duplicates are ignored.
     if(p[1]=='G') {
-        if(!active_||n<46||n>362||memcmp(job_,p+2,32)||!hex(p+34,8)) return;
+        #if defined(IR_REMOTE_C3_REMOTE_OTA)
+        const size_t maxFrame = 42 + 4*(block_/3);
+#else
+        const size_t maxFrame = 362;
+#endif
+        if(!active_||n<46||n>maxFrame||memcmp(job_,p+2,32)||!hex(p+34,8)) return;
         if(number(p+34)!=received_) return;
         append(p+42,n-42,now);
         return;
@@ -83,7 +94,14 @@ void MqttOtaProbe::receive(const char* p,size_t n,uint32_t now,bool allowed) {
     action_=p[1]; pending_=true; success_=replyVerified_=false;
     replyReceived_=received_;
     if(action_=='B'||action_=='I') {
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+        // Optional 8-hex-digit block size after SHA-256, only on negotiated C3 fast mode.
+        if(!allowed||busy()||(n!=106&&n!=114)||!hex(p+34,n-34)) return;
+        const size_t requestedBlock = n==114 ? number(p+106) : BLOCK;
+        if(requestedBlock!=BLOCK && requestedBlock!=FAST_BLOCK) return;
+#else
         if(!allowed||busy()||n!=106||!hex(p+34,72)) return;
+#endif
         const uint32_t size=number(p+34);
 #if defined(IR_REMOTE_C3_REMOTE_OTA)
         if(size<4096||size>MAX_IMAGE) return;
@@ -93,6 +111,9 @@ void MqttOtaProbe::receive(const char* p,size_t n,uint32_t now,bool allowed) {
 #endif
         const bool installing=action_=='I';
         if (installing && (!writer_ || !writer_->begin(size))) return;
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+        block_=requestedBlock;
+#endif
         install_=installing;
         memcpy(job_,p+2,32); job_[32]=0;
         for(size_t i=0;i<32;++i) expected_[i]=(digit(p[42+i*2])<<4)|digit(p[43+i*2]);
@@ -121,6 +142,9 @@ void MqttOtaProbe::receive(const char* p,size_t n,uint32_t now,bool allowed) {
         return;
     }
     // Original single-block mode remains compatible with 1.7.0 servers.
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+    if(block_!=BLOCK) return; // Fast mode is grouped only.
+#endif
     if(install_||!active_||n<78||n>394||memcmp(job_,p+34,32)||!hex(p+66,8)) return;
     if(number(p+66)!=received_||!append(p+74,n-74,now)) { active_=false; return; }
     replyReceived_=received_;

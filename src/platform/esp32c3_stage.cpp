@@ -1,4 +1,4 @@
-// Temporary entry point for stages 23.2 through 23.7. Normal d1 builds do not compile
+// Temporary entry point for stages 23.2 through 23.8. Normal d1 builds do not compile
 // any ESP32-specific code from this file.
 #if defined(IR_REMOTE_C3_STAGE)
 #include <Arduino.h>
@@ -37,7 +37,7 @@ IRService ir(IR_SEND_PIN);
 MqttService mqtt(config, ir);
 #if defined(IR_REMOTE_C3_LOCAL_OTA)
 #if defined(IR_REMOTE_C3_REMOTE_OTA)
-constexpr const char* STAGE = "23.7";
+constexpr const char* STAGE = "23.8";
 #else
 constexpr const char* STAGE = "23.6";
 #endif

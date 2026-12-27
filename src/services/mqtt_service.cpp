@@ -139,7 +139,7 @@ bool MqttService::publishOnline() {
     doc["hardware"] = "ESP32-C3 SuperMini";
     doc["platform"] = "ESP32-C3";
 #if defined(IR_REMOTE_C3_REMOTE_OTA)
-    doc["stage"] = "23.7";
+    doc["stage"] = "23.8";
 #elif defined(IR_REMOTE_C3_LOCAL_OTA)
     doc["stage"] = "23.6";
 #else
@@ -164,6 +164,7 @@ bool MqttService::publishOnline() {
     capabilities["remote_ota_mqtt_probe"] = true;
     capabilities["remote_ota_mqtt_group"] = true;
     capabilities["remote_ota_mqtt_install"] = true;
+    capabilities["remote_ota_mqtt_fast_v1"] = true;
 #else
     capabilities["remote_ota_mqtt_probe"] = false;
     capabilities["remote_ota_mqtt_group"] = false;
@@ -208,7 +209,11 @@ void MqttService::handleMessage(String& topic, String& payload) {
                 probe_.installing() ? "install" : "test", probe_.verified() ? "verified" : "failed",
                 static_cast<unsigned long>(probe_.received()), ESP.getFreeHeap());
         } else if (probe_.active() && before/32768 != probe_.received()/32768) {
+#if defined(IR_REMOTE_C3_REMOTE_OTA)
+            Serial.printf("MQTT OTA %s bytes=%lu heap=%u\n", probe_.installing() ? "install" : "test",
+#else
             Serial.printf("MQTT OTA test bytes=%lu heap=%u\n",
+#endif
                 static_cast<unsigned long>(probe_.received()), ESP.getFreeHeap());
         }
 
