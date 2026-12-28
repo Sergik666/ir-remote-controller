@@ -1,6 +1,7 @@
 #include "services/mqtt_service.h"
 #include "mqtt_root_ca.h"
 #include "firmware_version.h"
+#include "platform/reset_reason.h"
 #include <time.h>
 #if defined(IR_REMOTE_C3_MQTT_ENABLED)
 #include <esp_system.h>
@@ -142,7 +143,7 @@ bool MqttService::publishOnline() {
     doc["hardware"] = "ESP32-C3 SuperMini";
     doc["platform"] = "ESP32-C3";
 #if defined(IR_REMOTE_C3_RESTORE_ENABLED)
-    doc["stage"] = "23.11.1";
+    doc["stage"] = "23.12.1";
 #elif defined(IR_REMOTE_C3_REMOTE_OTA)
     doc["stage"] = "23.8";
 #elif defined(IR_REMOTE_C3_LOCAL_OTA)
@@ -156,6 +157,12 @@ bool MqttService::publishOnline() {
 #endif
     doc["firmware_version"] = FIRMWARE_VERSION;
     doc["boot_id"] = bootId_;
+#if defined(IR_REMOTE_C3_MQTT_ENABLED)
+    doc["reset_reason"] = controllerResetReason();
+#else
+    // D1 uses a 512-byte MQTT packet buffer; keep the added field compact.
+    doc["rr"] = controllerResetReason();
+#endif
     doc["ip_address"] = WiFi.localIP().toString();
     doc["wifi_rssi"] = WiFi.RSSI();
     doc["free_heap"] = ESP.getFreeHeap();
@@ -406,13 +413,6 @@ bool MqttService::publishReply() {
             doc["success"] = true;
             doc["action"] = "send_ir";
             doc["duplicate"] = duplicate;
-            // Include command identity in the ACK so another authorized
-            // backend observing the same broker can build its own history.
-            char codeHex[9];
-            snprintf(codeHex, sizeof(codeHex), "%08lX", static_cast<unsigned long>(cmd.code));
-            doc["protocol"] = "NEC";
-            doc["bits"] = 32;
-            doc["code"] = codeHex;
         }
 #if !defined(IR_REMOTE_C3_MQTT_ENABLED) || defined(IR_REMOTE_C3_RESTORE_ENABLED)
     } else if (reply == Reply::SaveRestore) {

@@ -7,6 +7,7 @@
 #include <WebServer.h>
 #include <esp_ota_ops.h>
 #include "firmware_version.h"
+#include "platform/reset_reason.h"
 #include "services/config_service.h"
 #include "services/wifi_service.h"
 #if defined(IR_REMOTE_C3_IR_ENABLED)
@@ -45,7 +46,7 @@ MqttService mqtt(config, ir);
 #endif
 #if defined(IR_REMOTE_C3_LOCAL_OTA)
 #if defined(IR_REMOTE_C3_RESTORE_ENABLED)
-constexpr const char* STAGE = "23.11.1";
+constexpr const char* STAGE = "23.12.1";
 #elif defined(IR_REMOTE_C3_REMOTE_OTA)
 constexpr const char* STAGE = "23.8";
 #else
@@ -70,6 +71,7 @@ void status() {
     doc["hardware"] = "ESP32-C3 SuperMini";
     doc["stage"] = STAGE;
     doc["base_firmware"] = FIRMWARE_VERSION;
+    doc["reset_reason"] = controllerResetReason();
     doc["wifi_connected"] = wifi.isConnected();
     doc["ip_address"] = WiFi.localIP().toString();
     doc["wifi_rssi"] = wifi.isConnected() ? WiFi.RSSI() : 0;
@@ -141,6 +143,7 @@ void setup() {
     Serial.begin(115200);
     delay(1500);
     Serial.printf("\nIR Remote Controller - ESP32-C3 stage %s (base %s)\n", STAGE, FIRMWARE_VERSION);
+    Serial.printf("C3 BOOT reset_reason=%s\n", controllerResetReason());
 #if defined(IR_REMOTE_C3_IR_ENABLED)
     ir.begin();
 #if defined(IR_REMOTE_C3_RESTORE_ENABLED)
