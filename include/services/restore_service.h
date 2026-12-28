@@ -33,6 +33,7 @@ public:
     const char* bootStatus() const { return bootStatus_; }
     uint8_t sent() const { return sent_; }
     uint8_t bootCount() const { return bootCount_; }
+    uint32_t bootPowerCode() const { return bootPowerCode_; }
     bool busy() const { return busy_; }
 
 private:
@@ -42,6 +43,7 @@ private:
     bool busy_ = false;
     uint8_t sent_ = 0;
     uint8_t bootCount_ = 0;
+    uint32_t bootPowerCode_ = 0; // Last known ON/OFF actually transmitted during this boot.
     uint32_t due_ = 0;
     const char* fileStatus_ = "unavailable";
     const char* bootStatus_ = "not_started";

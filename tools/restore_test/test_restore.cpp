@@ -60,16 +60,20 @@ int main() {
     tick(boot,999999); assert(ir.transmissions.size()==4);
 
     // An OFF plan and a wraparound in millis().
+    assert(boot.bootPowerCode()==0xFFA25D);
     assert(boot.save(off));
+    assert(boot.bootPowerCode()==0xFFA25D); // Saved plan changes must not rewrite the boot outcome.
     testClock=std::numeric_limits<uint32_t>::max()-1000;
     RestoreService offBoot(ir); offBoot.begin(true);
     tick(offBoot,3998); assert(ir.transmissions.size()==4);
     tick(offBoot,3999); assert(ir.transmissions.size()==5 && ir.transmissions.back()==0xFFE21D);
     assert(!offBoot.busy());
+    assert(offBoot.bootPowerCode()==0xFFE21D);
 
     off.enabled=false; assert(offBoot.save(off));
     RestoreService disabled(ir); disabled.begin(true);
     assert(!disabled.busy() && !std::strcmp(disabled.bootStatus(),"disabled"));
+    assert(disabled.bootPowerCode()==0);
 
     // A corrupt committed record must never send; a temporary file is ignored.
     LittleFS.files["/restore.bin"][20]^=1;

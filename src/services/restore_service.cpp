@@ -79,6 +79,7 @@ void RestoreService::begin(bool storageReady) {
     storageReady_ = storageReady;
     plan_ = RestorePlan{};
     sent_ = bootCount_ = 0;
+    bootPowerCode_ = 0;
     busy_ = false;
     fileStatus_ = "unavailable";
     bootStatus_ = "storage_unavailable";
@@ -120,6 +121,7 @@ void RestoreService::loop() {
     bootStatus_ = "running";
     const RestoreStep& step = plan_.steps[sent_];
     ir_.sendNec(step.code);
+    if (step.code == 0x00FFA25DUL || step.code == 0x00FFE21DUL) bootPowerCode_ = step.code;
     ++sent_;
     Serial.printf("RESTORE IR sent %u/%u: NEC %08lX\n",
                   static_cast<unsigned>(sent_), static_cast<unsigned>(bootCount_),

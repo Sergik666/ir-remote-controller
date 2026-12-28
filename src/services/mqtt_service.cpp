@@ -142,7 +142,7 @@ bool MqttService::publishOnline() {
     doc["hardware"] = "ESP32-C3 SuperMini";
     doc["platform"] = "ESP32-C3";
 #if defined(IR_REMOTE_C3_RESTORE_ENABLED)
-    doc["stage"] = "23.9";
+    doc["stage"] = "23.11.1";
 #elif defined(IR_REMOTE_C3_REMOTE_OTA)
     doc["stage"] = "23.8";
 #elif defined(IR_REMOTE_C3_LOCAL_OTA)
@@ -186,6 +186,15 @@ bool MqttService::publishOnline() {
     capabilities["remote_ota_mqtt_probe"] = true;
     capabilities["remote_ota_mqtt_group"] = true;
     capabilities["remote_ota_mqtt_install"] = true;
+#endif
+#if !defined(IR_REMOTE_C3_MQTT_ENABLED) || defined(IR_REMOTE_C3_RESTORE_ENABLED)
+    // Immutable boot outcome, not the currently editable saved restore plan.
+    JsonObject bootRestore = doc["boot_restore"].to<JsonObject>();
+    bootRestore["status"] = restore_.bootStatus();
+    bootRestore["sent"] = restore_.sent();
+    bootRestore["total"] = restore_.bootCount();
+    if (restore_.bootPowerCode() == 0x00FFA25DUL) bootRestore["power"] = "on";
+    else if (restore_.bootPowerCode() == 0x00FFE21DUL) bootRestore["power"] = "off";
 #endif
     String payload;
     if (doc.overflowed() || !serializeJson(doc, payload)) return false;
@@ -397,6 +406,13 @@ bool MqttService::publishReply() {
             doc["success"] = true;
             doc["action"] = "send_ir";
             doc["duplicate"] = duplicate;
+            // Include command identity in the ACK so another authorized
+            // backend observing the same broker can build its own history.
+            char codeHex[9];
+            snprintf(codeHex, sizeof(codeHex), "%08lX", static_cast<unsigned long>(cmd.code));
+            doc["protocol"] = "NEC";
+            doc["bits"] = 32;
+            doc["code"] = codeHex;
         }
 #if !defined(IR_REMOTE_C3_MQTT_ENABLED) || defined(IR_REMOTE_C3_RESTORE_ENABLED)
     } else if (reply == Reply::SaveRestore) {
